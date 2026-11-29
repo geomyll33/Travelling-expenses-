@@ -13,6 +13,26 @@ python3 -m http.server 8000
 
 It also works when hosted on GitHub Pages, Netlify and similar services.
 
+## Fast mode on your phone
+
+Tap the orange **📷 Add receipt** button (always in the bottom-right corner). Then:
+
+1. **📷 Photo** (blue): take a photo or pick one. Crop it to the receipt, rotate it, straighten it with the slider, and turn on **✨ Enhance** (black and white, higher contrast) for faded receipts.
+2. **🔍 Read** (amber): the receipt is read.
+3. **✅ Check & save** (green): check the amount, date and category (big buttons), and who paid. Then **Save ✓**, or **Save + next 📷** to do the next receipt straight away.
+
+Photos already in the inbox can be fixed at any time with the ✂️ button. On a phone, use your browser's "Add to Home screen" to open it like an app.
+
+## Sync between phone, tablet and computer
+
+Click the **Sync** indicator at the top. The data is kept in a **private** GitHub repository in your own account (free, only you can see it):
+
+1. Create a private repository `travel-expenses-data`.
+2. Create a fine-grained token with access only to that repository, **Contents: Read and write**.
+3. Paste the token into the app. On your other devices, choose **Connect another device** and scan the QR code.
+
+Changes sync automatically: a few seconds after each change, every minute, and whenever you open the app. If the same trip is changed on two devices at once, the most recent change wins. The app refuses to sync to a public repository.
+
 ## How to use it
 
 1. **+ New trip**: fill in the traveller, the business purpose, the dates and the reimbursement currency. If your company pays a daily allowance, also set the per diem.
@@ -52,6 +72,9 @@ Trips and receipts are stored in your browser (IndexedDB) on this device only. U
 - `styles.css`: screen and print styles (A4)
 - `app.js`: all app logic
 - `local-reader.js`: on-device reading (OCR + rules)
+- `image-editor.js`: rotate / straighten / crop / enhance photos
+- `sync.js`: sync through a private GitHub repository
+- `vendor/qrcode.js`: `qrcode-generator@1.4.4` (MIT) for the device-pairing QR code
 - `vendor/anthropic-sdk.js`: browser bundle of `@anthropic-ai/sdk@1.6.0`
 - `vendor/ocr/`: `tesseract.js@5.1.1`, its WebAssembly core, and English + Greek language data (Apache-2.0)
 - `vendor/pdfjs/`: `pdfjs-dist@4.10.38` (Apache-2.0)

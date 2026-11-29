@@ -4,12 +4,18 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Travel Expenses</title>
+  <meta name="theme-color" content="#1f5eff" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="topbar no-print">
     <div class="brand">✈️ <span>Travel Expenses</span></div>
     <div class="topbar-actions">
+      <button id="sync-pill" class="pill off" title="Sync between your devices"><span class="dot"></span>Sync off</button>
       <button id="btn-new-trip" class="btn primary">+ New trip</button>
       <button id="btn-import" class="btn">Import</button>
       <button id="btn-settings" class="btn">⚙ Settings</button>
@@ -223,6 +229,23 @@
       </div>
     </form>
   </dialog>
+
+  <!-- Quick add (fast mode) -->
+  <button id="fab" class="fab no-print" title="Add a receipt"><span class="fab-icon">📷</span><span class="fab-label">Add receipt</span></button>
+  <input type="file" id="cam-input" accept="image/*" capture="environment" hidden />
+  <input type="file" id="pick-input" accept="image/*,application/pdf" multiple hidden />
+
+  <dialog id="quick-sheet" class="sheet">
+    <div class="sheet-head">Add a receipt to <strong class="sheet-trip"></strong></div>
+    <button class="sheet-btn s-camera" data-q="camera"><span>📷</span><div><strong>Take a photo</strong><small>Use the camera now</small></div></button>
+    <button class="sheet-btn s-pick" data-q="pick"><span>🖼</span><div><strong>Choose photo or PDF</strong><small>From your gallery or files (you can pick several)</small></div></button>
+    <button class="sheet-btn s-email" data-q="email"><span>✉️</span><div><strong>Paste an email</strong><small>Booking or e-receipt text</small></div></button>
+    <button class="btn sheet-cancel" data-q="close">Cancel</button>
+  </dialog>
+
+  <dialog id="quick-dialog" class="quick"></dialog>
+
+  <dialog id="sync-dialog"><div id="sync-body"></div></dialog>
 
   <div id="toast" class="toast" hidden></div>
 

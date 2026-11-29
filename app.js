@@ -3,6 +3,9 @@
 // receipts uses the Claude API with the user's own key.
 import Anthropic from "./vendor/anthropic-sdk.js";
 import { readLocally } from "./local-reader.js";
+import { editImage } from "./image-editor.js";
+import { GitHubStore, verifyConnection, runSync, SyncError } from "./sync.js";
+import qrcode from "./vendor/qrcode.js";
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                           */
@@ -210,14 +213,24 @@ function newTrip() {
   };
 }
 
-const saveTrip = debounce(async () => {
-  if (!trip) return;
-  trip.updatedAt = new Date().toISOString();
-  await dbPut("trips", trip);
+// Every local change bumps _localRev so the sync knows what to upload.
+function touch(t) {
+  t.updatedAt = new Date().toISOString();
+  t._localRev = (t._localRev || 0) + 1;
+}
+const saveTripDebounced = debounce(async (t) => {
+  await dbPut("trips", t);
+  scheduleSync();
 }, 250);
+function saveTrip() {
+  if (!trip) return;
+  touch(trip);
+  saveTripDebounced(trip);
+}
 async function saveTripNow() {
-  trip.updatedAt = new Date().toISOString();
+  touch(trip);
   await dbPut("trips", trip);
+  scheduleSync();
 }
 
 function fileURL(f) {
@@ -335,6 +348,7 @@ function renderInbox() {
         .map(
           (f) => `<li data-id="${f.id}">${fileThumb(f)}
           <span class="name" title="${esc(f.name)}">${esc(f.name)} <span class="muted small">${fmtSize(f.size)}</span></span>
+          ${isImage(f) ? `<button class="btn icon" data-act="edit" title="Rotate / crop / enhance">✂️</button>` : ""}
           <button class="btn icon" data-act="view" title="Open">👁</button>
           <button class="btn icon" data-act="manual" title="Enter details by hand">✍️</button>
           <button class="btn icon" data-act="done" title="Mark as handled">✔</button>
@@ -354,6 +368,7 @@ function renderInbox() {
               : `<span class="badge">itinerary / info</span>`;
           return `<li data-id="${f.id}">${fileThumb(f)}
           <span class="name" title="${esc(f.name)}"><strong>R${i + 1}</strong> · ${esc(f.name)}</span>${badge}
+          ${isImage(f) ? `<button class="btn icon" data-act="edit" title="Rotate / crop / enhance">✂️</button>` : ""}
           <button class="btn icon" data-act="view" title="Open">👁</button>
           <button class="btn icon" data-act="reread" title="Send back to inbox to read again">↺</button>
           <button class="btn icon danger" data-act="del" title="Delete">✕</button></li>`;
@@ -381,11 +396,14 @@ async function onFileListClick(e) {
   if (act === "done") {
     f.processed = true;
     await dbPut("files", f);
+    await saveTripNow();
     renderInbox();
   }
+  if (act === "edit") await editReceipt(f);
   if (act === "reread") {
     f.processed = false;
     await dbPut("files", f);
+    await saveTripNow();
     renderInbox();
     toast("Moved back to the inbox.");
   }
@@ -404,6 +422,26 @@ async function onFileListClick(e) {
 }
 $("#inbox-list").addEventListener("click", onFileListClick);
 $("#receipt-list").addEventListener("click", onFileListClick);
+
+// Rotate / crop / enhance a receipt photo. A new revision replaces the old image.
+async function editReceipt(f) {
+  const res = await editImage(f.blob, { title: `Adjust “${f.name}”`, saveLabel: "Save photo" });
+  if (!res?.changed) return false;
+  f.blob = res.blob;
+  f.type = "image/jpeg";
+  f.size = res.blob.size;
+  f.name = f.name.replace(/\.\w+$/, "") + ".jpg";
+  f.rev = (f.rev || 1) + 1;
+  if (urlCache.has(f.id)) {
+    URL.revokeObjectURL(urlCache.get(f.id));
+    urlCache.delete(f.id);
+  }
+  await dbPut("files", f);
+  await saveTripNow();
+  renderAll();
+  toast(f.processed ? "Photo saved. Use ↺ to read it again." : "Photo saved.");
+  return true;
+}
 
 // Shrink big photos so they upload fast and fit API limits; also normalises odd formats.
 async function normaliseImage(file) {
@@ -424,9 +462,10 @@ async function normaliseImage(file) {
   }
 }
 
-async function addFiles(list) {
-  if (!trip) return;
+async function addFiles(list, quiet = false) {
+  if (!trip) return [];
   let n = 0;
+  const added = [];
   for (let file of list) {
     if (file.type.startsWith("image/")) file = await normaliseImage(file);
     const rec = {
@@ -438,13 +477,17 @@ async function addFiles(list) {
       blob: file,
       addedAt: new Date().toISOString(),
       processed: false,
+      rev: 1,
     };
     await dbPut("files", rec);
     files.push(rec);
+    added.push(rec);
     n++;
   }
+  if (n) await saveTripNow();
   renderInbox();
-  if (n) toast(`${n} file${n > 1 ? "s" : ""} added to the inbox.`);
+  if (n && !quiet) toast(`${n} file${n > 1 ? "s" : ""} added to the inbox.`);
+  return added;
 }
 
 $("#file-input").addEventListener("change", (e) => {
@@ -847,6 +890,10 @@ $("#review-dialog").addEventListener("close", async () => {
     }
   });
   $$("#review-body input[data-hint]:checked").forEach((c) => setPath(trip, c.dataset.hint, c.dataset.val));
+  if (trip.autoDates) {
+    const ds = [...trip.expenses.map((e) => e.date), ...trip.flights.map((f) => f.date), ...trip.hotels.flatMap((h) => [h.checkIn, h.checkOut])].filter(Boolean).sort();
+    if (ds.length) [trip.startDate, trip.endDate] = [ds[0], ds.at(-1)];
+  }
   trip.flights.sort((a, b) => (a.date + a.depart).localeCompare(b.date + b.depart));
   trip.hotels.sort((a, b) => (a.checkIn || "").localeCompare(b.checkIn || ""));
   for (const { file } of results) {
@@ -879,6 +926,7 @@ $("#details-form").addEventListener("input", (e) => {
   let v = el.type === "checkbox" ? el.checked : el.value;
   if (el.type === "number") v = el.value === "" ? 0 : Number(el.value);
   if (el.name === "baseCurrency") v = v.toUpperCase();
+  if (el.name === "startDate" || el.name === "endDate") trip.autoDates = false;
   setPath(trip, el.name, v);
   saveTrip();
   renderHeader();
@@ -1358,8 +1406,10 @@ $("#btn-delete-trip").addEventListener("click", async () => {
   if (!confirm(`Delete the trip "${trip.name}" with all its expenses and receipts? This cannot be undone. (Tip: make a JSON backup first.)`)) return;
   for (const f of files) await dbDel("files", f.id);
   await dbDel("trips", trip.id);
+  if (trip._sha) tombstones.add(trip.id);
   trips = trips.filter((t) => t.id !== trip.id);
   await openTrip(trips[0]?.id);
+  scheduleSync();
 });
 
 $("#btn-export-json").addEventListener("click", async () => {
@@ -1428,10 +1478,474 @@ $("#settings-dialog").addEventListener("close", () => {
     settings.reader = "local";
     toast("No API key entered, so receipts will be read on this device.");
   }
+  settings._profileDirty = true;
   saveSettings();
   if (trip) renderInbox();
   toast("Settings saved.");
+  scheduleSync();
 });
+
+/* ------------------------------------------------------------------ */
+/* Quick add: photo → adjust → read → check → saved                    */
+/* ------------------------------------------------------------------ */
+
+const QUICK_CATS = ["meals", "taxi", "lodging", "airfare", "train", "parking", "fuel", "other"];
+
+function stepsBar(active) {
+  const s = [
+    ["📷", "Photo"],
+    ["🔍", "Read"],
+    ["✅", "Check & save"],
+  ];
+  return `<ol class="steps">${s
+    .map(([i, l], k) => `<li class="st${k + 1} ${k + 1 === active ? "active" : k + 1 < active ? "done" : ""}"><span>${k + 1 < active ? "✓" : i}</span>${l}</li>`)
+    .join("")}</ol>`;
+}
+
+// Which trip a new receipt goes to: the open one, else the one happening today, else the latest.
+async function ensureTripForQuickAdd() {
+  if (trip) return;
+  const today = todayISO();
+  const current = trips.find((t) => t.startDate && t.startDate <= today && (t.endDate || t.startDate) >= today);
+  if (current || trips.length) return openTrip((current || trips[0]).id);
+  const t = newTrip();
+  t.name = `Business trip ${fmtDate(today)}`;
+  t.autoDates = true; // dates follow the receipts until the user sets them
+  trips.push(t);
+  await dbPut("trips", t);
+  await openTrip(t.id);
+  toast("New trip created. Add its details later in “Trip details”.");
+}
+
+$("#fab").addEventListener("click", async () => {
+  await ensureTripForQuickAdd();
+  $("#quick-sheet .sheet-trip").textContent = trip.name;
+  $("#quick-sheet").showModal();
+});
+$("#quick-dialog").addEventListener("cancel", (e) => {
+  if ($("#quick-dialog").classList.contains("step2")) return e.preventDefault(); // still reading
+  renderAll();
+  toast("Kept in the inbox. You can finish it later.");
+});
+$("#quick-sheet").addEventListener("click", (e) => {
+  const a = e.target.closest("[data-q]")?.dataset.q;
+  if (e.target === $("#quick-sheet")) return $("#quick-sheet").close(); // tap on backdrop
+  if (!a) return;
+  $("#quick-sheet").close();
+  if (a === "camera") $("#cam-input").click();
+  if (a === "pick") $("#pick-input").click();
+  if (a === "email") {
+    setTab("inbox");
+    $("#email-text").focus();
+    $("#email-text").scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+});
+for (const id of ["#cam-input", "#pick-input"]) {
+  $(id).addEventListener("change", async (e) => {
+    const list = [...e.target.files];
+    e.target.value = "";
+    if (!list.length) return;
+    if (list.length > 1) {
+      // several at once: put them in the inbox and read them as a batch
+      await addFiles(list);
+      setTab("inbox");
+      analyzeInbox();
+      return;
+    }
+    quickAdd(list[0]);
+  });
+}
+
+async function quickAdd(file) {
+  // 1. Photo: let the user straighten/crop before reading
+  if (file.type.startsWith("image/")) {
+    const res = await editImage(file, {
+      header: stepsBar(1),
+      title: "Crop and straighten the receipt",
+      saveLabel: "Next →",
+      enhance: !!settings.quickEnhance,
+    });
+    if (!res) return toast("Cancelled. Nothing was added.");
+    if (res.changed) file = new File([res.blob], (file.name || "receipt").replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
+  }
+  const [rec] = await addFiles([file], true);
+  if (!rec) return;
+
+  // 2. Read
+  const dlg = $("#quick-dialog");
+  dlg.className = "quick step2";
+  dlg.innerHTML = `${stepsBar(2)}<div class="quick-reading"><div class="spinner"></div><p id="q-status">Reading the receipt…</p><div class="bar"><div id="q-bar"></div></div></div>`;
+  dlg.showModal();
+  let data = null;
+  try {
+    if (useClaude()) {
+      const client = new Anthropic({ apiKey: settings.apiKey, dangerouslyAllowBrowser: true, maxRetries: 3 });
+      data = await extractFromFile(client, rec);
+    } else {
+      data = await readLocally(rec, { baseCurrency: trip.baseCurrency, startDate: trip.startDate, endDate: trip.endDate }, (m) => {
+        if (m?.status === "recognizing text") {
+          $("#q-bar") && ($("#q-bar").style.width = Math.round((m.progress || 0) * 100) + "%");
+          $("#q-status") && ($("#q-status").textContent = "Reading the text…");
+        } else if (m?.status && /load/i.test(m.status) && $("#q-status")) $("#q-status").textContent = "Preparing text recognition (first time only)…";
+      });
+    }
+  } catch (err) {
+    console.error(err);
+  }
+
+  // Complex documents (hotel bill with extras, flight ticket…) go to the full review
+  if (data && ((data.expenses?.length || 0) > 1 || data.flights?.length || data.hotels?.length)) {
+    dlg.close();
+    openReview([{ file: rec, data }]);
+    return;
+  }
+  quickForm(rec, data?.expenses?.[0] || null, !data);
+}
+
+function quickForm(rec, x, failed) {
+  const dlg = $("#quick-dialog");
+  const base = trip.baseCurrency;
+  const v = {
+    date: x?.date || (trip.startDate && todayISO() >= trip.startDate && todayISO() <= (trip.endDate || "9999") ? todayISO() : trip.startDate || todayISO()),
+    category: x?.category && CAT[x.category] ? x.category : "meals",
+    vendor: x?.vendor || "",
+    description: x?.description || "",
+    amount: x?.amount ? String(x.amount) : "",
+    currency: (x?.currency || base || "EUR").toUpperCase(),
+    payment: x?.payment === "company" ? "company" : "personal",
+    attendees: x?.attendees || "",
+  };
+  const note = failed
+    ? `<p class="q-note warn">Couldn't read this one, so please type the amount.</p>`
+    : x
+      ? `<p class="q-note">Found these details. Please check them against the photo.</p>`
+      : `<p class="q-note warn">No total was found. Please type the amount.</p>`;
+  dlg.className = "quick step3";
+  dlg.innerHTML = `${stepsBar(3)}
+    <div class="quick-body">
+      <div class="q-photo">${isImage(rec) ? `<img src="${fileURL(rec)}" alt="Receipt" />` : `<div class="thumb big">${isPDF(rec) ? "📄" : "✉️"}</div>`}</div>
+      <div class="q-form">
+        ${note}
+        <label class="q-amount-label">Amount
+          <div class="q-amount"><input id="q-amount" inputmode="decimal" autocomplete="off" value="${esc(v.amount)}" placeholder="0,00" /><input id="q-ccy" maxlength="3" value="${esc(v.currency)}" /></div>
+        </label>
+        <label>Date<input id="q-date" type="date" value="${esc(v.date)}" /></label>
+        <div class="q-label">Category</div>
+        <div class="cat-chips">${QUICK_CATS.map((k) => `<button type="button" data-cat="${k}" class="${k === v.category ? "on" : ""}">${CAT[k].icon}<span>${CAT[k].label.split(" /")[0]}</span></button>`).join("")}</div>
+        <select id="q-cat">${CATEGORIES.map((c) => `<option value="${c.key}" ${c.key === v.category ? "selected" : ""}>${c.icon} ${c.label}</option>`).join("")}</select>
+        <label>Vendor / shop<input id="q-vendor" value="${esc(v.vendor)}" /></label>
+        <label>Description (optional)<input id="q-desc" value="${esc(v.description)}" /></label>
+        <label id="q-att-row" ${["meals", "entertainment"].includes(v.category) ? "" : "hidden"}>Attendees (for client meals)<input id="q-att" value="${esc(v.attendees)}" /></label>
+        <div class="q-label">Who paid?</div>
+        <div class="seg" id="q-pay"><button type="button" data-pay="personal" class="${v.payment === "personal" ? "on" : ""}">💳 I paid</button><button type="button" data-pay="company" class="${v.payment === "company" ? "on" : ""}">🏢 Company paid</button></div>
+      </div>
+    </div>
+    <div class="quick-actions">
+      <button type="button" class="btn" data-qa="later">Later</button>
+      <button type="button" class="btn next" data-qa="again">Save + next 📷</button>
+      <button type="button" class="btn save big" data-qa="save">Save ✓</button>
+    </div>`;
+  if (!dlg.open) dlg.showModal();
+  const setCat = (k) => {
+    $$(".cat-chips button", dlg).forEach((b) => b.classList.toggle("on", b.dataset.cat === k));
+    $("#q-cat").value = k;
+    $("#q-att-row").hidden = !["meals", "entertainment"].includes(k);
+  };
+  dlg.onclick = async (e) => {
+    const c = e.target.closest("[data-cat]");
+    if (c) return setCat(c.dataset.cat);
+    const p = e.target.closest("[data-pay]");
+    if (p) return $$("#q-pay button").forEach((b) => b.classList.toggle("on", b === p));
+    const a = e.target.closest("[data-qa]")?.dataset.qa;
+    if (!a) return;
+    if (a === "later") {
+      dlg.close();
+      renderAll();
+      return toast("Kept in the inbox. You can finish it later.");
+    }
+    const amount = Number(String($("#q-amount").value).replace(/\s/g, "").replace(/,(?=\d{1,2}$)/, ".").replace(/,/g, ""));
+    if (!(amount > 0)) {
+      $("#q-amount").focus();
+      $("#q-amount").classList.add("invalid");
+      return toast("Please enter the amount.");
+    }
+    const ccy = ($("#q-ccy").value.trim() || base).toUpperCase();
+    const exp = {
+      id: uid(),
+      date: $("#q-date").value,
+      category: $("#q-cat").value,
+      vendor: $("#q-vendor").value.trim(),
+      description: $("#q-desc").value.trim(),
+      amount: round2(amount),
+      currency: ccy,
+      rate: ccy === base ? 1 : null,
+      payment: $("#q-pay .on")?.dataset.pay || "personal",
+      attendees: $("#q-att").value.trim(),
+      receiptId: rec.id,
+      notes: "",
+    };
+    trip.expenses.push(exp);
+    if (exp.date && (trip.autoDates || !trip.startDate)) {
+      if (!trip.startDate || exp.date < trip.startDate) trip.startDate = exp.date;
+      if (!trip.endDate || exp.date > trip.endDate) trip.endDate = exp.date;
+    }
+    rec.processed = true;
+    await dbPut("files", rec);
+    await saveTripNow();
+    dlg.close();
+    renderAll();
+    if (exp.rate == null) fillRates(true);
+    toast(`✓ Saved: ${fmtMoney(exp.amount, exp.currency)} · ${CAT[exp.category].label}`);
+    if (a === "again") {
+      $("#quick-sheet .sheet-trip").textContent = trip.name;
+      $("#quick-sheet").showModal();
+    }
+  };
+  $("#q-cat").onchange = (e) => setCat(e.target.value);
+  if (!v.amount) setTimeout(() => $("#q-amount")?.focus(), 50);
+}
+
+/* ------------------------------------------------------------------ */
+/* Sync between devices (private GitHub repository)                   */
+/* ------------------------------------------------------------------ */
+
+const PROFILE_KEYS = ["travelerName", "employeeId", "department", "costCenter", "manager", "defaultCurrency", "reader"];
+const lsGet = (k, d) => {
+  try {
+    return JSON.parse(localStorage.getItem(k)) ?? d;
+  } catch {
+    return d;
+  }
+};
+const lsSet = (k, v) => {
+  try {
+    v == null ? localStorage.removeItem(k) : localStorage.setItem(k, JSON.stringify(v));
+  } catch {}
+};
+let syncCfg = lsGet("te-sync", null); // { owner, repo, token }
+const tombstones = {
+  list: () => lsGet("te-tombstones", []),
+  add: (id) => lsSet("te-tombstones", [...new Set([...lsGet("te-tombstones", []), id])]),
+  remove: (id) => lsSet("te-tombstones", lsGet("te-tombstones", []).filter((x) => x !== id)),
+};
+const syncState = { running: false, again: false, last: lsGet("te-sync-last", null), error: "" };
+
+function syncContext() {
+  return {
+    store: new GitHubStore(syncCfg),
+    trips: () => trips,
+    filesForTrip: (id) => dbFilesForTrip(id),
+    putFile: (f) => dbPut("files", f),
+    deleteFile: (id) => dbDel("files", id),
+    putTrip: async (t) => {
+      const i = trips.findIndex((x) => x.id === t.id);
+      if (i >= 0) trips[i] = t;
+      else trips.push(t);
+      if (trip?.id === t.id) trip = t;
+      await dbPut("trips", t);
+    },
+    deleteTripLocal: async (id) => {
+      for (const f of await dbFilesForTrip(id)) await dbDel("files", f.id);
+      await dbDel("trips", id);
+      trips = trips.filter((t) => t.id !== id);
+    },
+    markPushed: async (t, sha, rev) => {
+      t._sha = sha;
+      t._pushedRev = rev;
+      if (trips.includes(t)) await dbPut("trips", t);
+    },
+    isBusy: (id) => trip?.id === id && !!document.querySelector("dialog[open]:not(#sync-dialog)"),
+    tombstones,
+    profile: {
+      get: () => ({ data: Object.fromEntries(PROFILE_KEYS.map((k) => [k, settings[k] || ""])), sha: settings._profileSha, dirty: !!settings._profileDirty }),
+      synced: (sha) => {
+        settings._profileSha = sha;
+        settings._profileDirty = false;
+        saveSettings();
+      },
+      apply: (data, sha) => {
+        for (const k of PROFILE_KEYS) if (data[k] !== undefined) settings[k] = data[k];
+        settings._profileSha = sha;
+        settings._profileDirty = false;
+        saveSettings();
+      },
+    },
+    blobToBase64,
+  };
+}
+
+const scheduleSync = debounce(() => syncNow(), 3000);
+
+async function syncNow() {
+  if (!syncCfg) return;
+  if (syncState.running) {
+    syncState.again = true;
+    return;
+  }
+  syncState.running = true;
+  syncState.error = "";
+  renderSyncPill();
+  const openId = trip?.id;
+  try {
+    const { changed, removed } = await runSync(syncContext());
+    syncState.last = new Date().toISOString();
+    lsSet("te-sync-last", syncState.last);
+    if (removed.has(openId)) await openTrip(trips[0]?.id);
+    else if (openId && changed.has(openId)) {
+      // reload the open trip with the newer copy from the other device
+      await openTrip(openId);
+      toast("Updated with changes from your other device.");
+    } else if (!openId && trips.length) await openTrip(trips[0].id);
+    renderTripList();
+  } catch (err) {
+    console.error(err);
+    syncState.error =
+      err instanceof SyncError && err.status === 0
+        ? "offline"
+        : err?.status === 401
+          ? "The sync key was rejected or has expired. Connect again."
+          : err?.message || String(err);
+  }
+  syncState.running = false;
+  renderSyncPill();
+  if ($("#sync-dialog").open) renderSyncDialog();
+  if (syncState.again) {
+    syncState.again = false;
+    syncNow();
+  }
+}
+
+function renderSyncPill() {
+  const p = $("#sync-pill");
+  let cls = "off", txt = "Sync off";
+  if (syncCfg) {
+    if (syncState.running) [cls, txt] = ["busy", "Syncing…"];
+    else if (syncState.error === "offline") [cls, txt] = ["warn", "Offline"];
+    else if (syncState.error) [cls, txt] = ["err", "Sync problem"];
+    else [cls, txt] = ["ok", syncState.last ? "Synced " + new Date(syncState.last).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "Synced"];
+  }
+  p.className = "pill " + cls;
+  p.innerHTML = `<span class="dot"></span>${esc(txt)}`;
+}
+$("#sync-pill").addEventListener("click", () => {
+  renderSyncDialog();
+  $("#sync-dialog").showModal();
+});
+
+function connectLink() {
+  const payload = btoa(JSON.stringify(syncCfg)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return `${location.origin}${location.pathname}#connect=${payload}`;
+}
+
+function renderSyncDialog() {
+  const body = $("#sync-body");
+  if (!syncCfg) {
+    body.innerHTML = `
+      <h3>Sync between your devices</h3>
+      <p class="muted small">Your trips and receipts are kept in a <strong>private</strong> GitHub repository in your own account, so your phone, tablet and computer all show the same data. It's free, and only you can see it.</p>
+      <ol class="setup-steps">
+        <li><strong>Create a private repository</strong> named <code>travel-expenses-data</code>. Choose <strong>Private</strong> and tick “Add a README file”.<br/>
+          <a class="btn" href="https://github.com/new?name=travel-expenses-data&visibility=private" target="_blank" rel="noopener">Open GitHub → New repository</a></li>
+        <li><strong>Create a key</strong> (a fine-grained token):<br/>
+          <a class="btn" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Open GitHub → New token</a>
+          <ul class="small">
+            <li>Token name: <em>Travel expenses</em>. Expiration: up to 1 year.</li>
+            <li>Repository access → <strong>Only select repositories</strong> → <em>travel-expenses-data</em></li>
+            <li>Permissions → Repository permissions → <strong>Contents → Read and write</strong></li>
+            <li>Click <strong>Generate token</strong> and copy it.</li>
+          </ul></li>
+        <li><strong>Paste it here</strong>:</li>
+      </ol>
+      <form id="sync-connect" class="form-grid">
+        <label class="span2">Key (token)<input name="token" type="password" autocomplete="off" placeholder="github_pat_…" required /></label>
+        <label class="span2">Repository<input name="repo" value="travel-expenses-data" required /></label>
+        <p class="span2 small err-text" id="sync-err"></p>
+        <div class="span2 row between"><button type="button" class="btn" data-close>Close</button><button class="btn primary">Connect</button></div>
+      </form>
+      <p class="muted small">Do this once. Then, to add your other devices, use “Connect another device”: it shows a QR code to scan with your phone or tablet.</p>`;
+    $("#sync-connect").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const btn = f.querySelector("button.primary");
+      btn.disabled = true;
+      btn.textContent = "Checking…";
+      try {
+        syncCfg = await verifyConnection(f.token.value, f.repo.value);
+        lsSet("te-sync", syncCfg);
+        renderSyncDialog();
+        await syncNow();
+        toast("Connected. Your data is now synced.");
+      } catch (err) {
+        $("#sync-err").textContent = err.message;
+        btn.disabled = false;
+        btn.textContent = "Connect";
+      }
+    });
+  } else {
+    body.innerHTML = `
+      <h3>Sync between your devices</h3>
+      <p>Connected to <strong>github.com/${esc(syncCfg.owner)}/${esc(syncCfg.repo)}</strong> (private).</p>
+      <p class="small ${syncState.error ? "err-text" : "muted"}">${
+        syncState.running ? "Syncing now…" : syncState.error === "offline" ? "No internet right now. Changes are saved here and will sync when you are back online." : syncState.error ? esc(syncState.error) : syncState.last ? "Last synced " + new Date(syncState.last).toLocaleString() : ""
+      }</p>
+      <div class="row wrap">
+        <button class="btn primary" id="btn-sync-now">⟳ Sync now</button>
+        <button class="btn" id="btn-show-qr">📱 Connect another device</button>
+      </div>
+      <div id="qr-box" hidden>
+        <p class="small">On your phone or tablet, open the camera and scan this code. Or send yourself the link and open it on the other device.</p>
+        <div id="qr"></div>
+        <div class="row wrap"><button class="btn" id="btn-copy-link">Copy link</button></div>
+        <p class="small warn-text">⚠️ This code contains your sync key. Show it only to your own devices.</p>
+      </div>
+      <div class="row between" style="margin-top:1rem">
+        <button class="btn danger" id="btn-disconnect">Disconnect this device</button>
+        <button class="btn" data-close>Close</button>
+      </div>`;
+    $("#btn-sync-now").addEventListener("click", () => syncNow().then(renderSyncDialog));
+    $("#btn-show-qr").addEventListener("click", () => {
+      const q = qrcode(0, "M");
+      q.addData(connectLink());
+      q.make();
+      $("#qr").innerHTML = q.createSvgTag({ cellSize: 5, margin: 4, scalable: true });
+      $("#qr-box").hidden = false;
+    });
+    $("#btn-copy-link").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(connectLink());
+        toast("Link copied. Open it on your other device.");
+      } catch {
+        prompt("Copy this link:", connectLink());
+      }
+    });
+    $("#btn-disconnect").addEventListener("click", () => {
+      if (!confirm("Stop syncing on this device? Your data stays here and in the repository.")) return;
+      syncCfg = null;
+      lsSet("te-sync", null);
+      renderSyncDialog();
+      renderSyncPill();
+    });
+  }
+  body.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => $("#sync-dialog").close()));
+}
+
+// Opening the app through a "connect" link or QR code
+async function handleConnectLink() {
+  const m = location.hash.match(/^#connect=([\w-]+)/);
+  if (!m) return;
+  history.replaceState(null, "", location.pathname + location.search);
+  try {
+    const cfg = JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")));
+    if (!cfg.token || !cfg.repo || !cfg.owner) throw new Error("bad link");
+    if (syncCfg && syncCfg.token === cfg.token && syncCfg.repo === cfg.repo) return toast("This device is already connected.");
+    if (!confirm(`Connect this device to your synced trips (github.com/${cfg.owner}/${cfg.repo})?`)) return;
+    syncCfg = cfg;
+    lsSet("te-sync", syncCfg);
+    toast("Connected. Downloading your trips…");
+  } catch {
+    alert("This connect link is not valid. Create a new one on your other device.");
+  }
+}
 
 /* ------------------------------------------------------------------ */
 /* Boot                                                                */
@@ -1443,3 +1957,9 @@ try {
   last = localStorage.getItem("te-last-trip") || "";
 } catch {}
 await openTrip(trips.find((t) => t.id === last)?.id || trips[0]?.id);
+await handleConnectLink();
+renderSyncPill();
+syncNow();
+setInterval(() => document.visibilityState === "visible" && syncNow(), 60000);
+document.addEventListener("visibilitychange", () => document.visibilityState === "visible" && syncNow());
+window.addEventListener("online", () => syncNow());
