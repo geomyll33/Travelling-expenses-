@@ -3,6 +3,8 @@
 //
 //   const res = await editImage(blob, { title, saveLabel, header, enhance });
 
+import { T } from "./i18n.js";
+
 const WORK_MAX = 2400; // longest side we work at (keeps phones fast)
 
 export async function editImage(blob, opts = {}) {
@@ -10,7 +12,7 @@ export async function editImage(blob, opts = {}) {
   try {
     bmp = await createImageBitmap(blob);
   } catch {
-    alert("This image format can't be edited in this browser. Try a JPG or PNG.");
+    alert(T("This image format can't be edited in this browser. Try a JPG or PNG."));
     return null;
   }
   // working copy, downscaled
@@ -27,19 +29,19 @@ export async function editImage(blob, opts = {}) {
   dlg.className = "editor";
   dlg.innerHTML = `
     ${opts.header || ""}
-    <div class="editor-title">${opts.title || "Adjust the photo"}</div>
-    <div class="editor-hint">Drag the corners to crop to the receipt. Rotate it so the text is upright.</div>
+    <div class="editor-title">${opts.title || T("Adjust the photo")}</div>
+    <div class="editor-hint">${T("Drag the corners to crop to the receipt. Rotate it so the text is upright.")}</div>
     <div class="editor-stage"><canvas></canvas></div>
     <div class="editor-tools">
-      <button type="button" class="btn tool" data-t="left" title="Rotate left">⟲<span>Left</span></button>
-      <button type="button" class="btn tool" data-t="right" title="Rotate right">⟳<span>Right</span></button>
-      <label class="straighten">Straighten <input type="range" min="-15" max="15" step="0.5" value="0" /></label>
-      <button type="button" class="btn tool" data-t="enhance" title="Black &amp; white, higher contrast">✨<span>Enhance</span></button>
-      <button type="button" class="btn tool" data-t="reset" title="Undo all changes">↺<span>Reset</span></button>
+      <button type="button" class="btn tool" data-t="left" title="${T("Rotate left")}">⟲<span>${T("Left")}</span></button>
+      <button type="button" class="btn tool" data-t="right" title="${T("Rotate right")}">⟳<span>${T("Right")}</span></button>
+      <label class="straighten">${T("Straighten")} <input type="range" min="-15" max="15" step="0.5" value="0" /></label>
+      <button type="button" class="btn tool" data-t="enhance" title="${T("Black and white, higher contrast")}">✨<span>${T("Enhance")}</span></button>
+      <button type="button" class="btn tool" data-t="reset" title="${T("Undo all changes")}">↺<span>${T("Reset")}</span></button>
     </div>
     <div class="editor-actions">
-      <button type="button" class="btn" data-a="cancel">Cancel</button>
-      <button type="button" class="btn primary big" data-a="save">${opts.saveLabel || "Save"}</button>
+      <button type="button" class="btn" data-a="cancel">${T("Cancel")}</button>
+      <button type="button" class="btn primary big" data-a="save">${opts.saveLabel || T("Save")}</button>
     </div>`;
   document.body.appendChild(dlg);
   const cv = dlg.querySelector("canvas");

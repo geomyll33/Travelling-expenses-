@@ -3,6 +3,8 @@
 // Simple rules then pick out the total, date, currency, merchant and category.
 // Results have the same shape as the Claude extraction, so the app's review step works for both.
 
+import { T, P } from "./i18n.js";
+
 const here = (p) => new URL(p, import.meta.url).href;
 
 /* ---------------- text extraction ---------------- */
@@ -369,13 +371,13 @@ export async function readLocally(file, ctx, onProgress = () => {}) {
 
   const tripDates = [...flights.map((f) => f.date), hotel?.check_in, hotel?.check_out].filter(Boolean).sort();
   const notes = [];
-  if (!sure && expenses.length) notes.push("total not clearly labelled — check the amount");
-  if (payLater) notes.push("booking to be paid at the hotel — no expense added");
-  if (!text.trim()) notes.push("no text could be read — try a sharper, straighter photo");
+  if (!sure && expenses.length) notes.push(T("total not clearly labelled — check the amount"));
+  if (payLater) notes.push(T("booking to be paid at the hotel — no expense added"));
+  if (!text.trim()) notes.push(T("no text could be read — try a sharper, straighter photo"));
 
   return {
-    document_type: isImg ? "photo / scan" : isPdf ? "PDF" : "email",
-    summary: `Read on this device${notes.length ? " — " + notes.join("; ") : ""}.`,
+    document_type: isImg ? T("photo / scan") : isPdf ? "PDF" : T("email"),
+    summary: T("Read on this device") + (notes.length ? " — " + notes.join("; ") : "") + ".",
     expenses,
     flights,
     hotels: hotel ? [hotel] : [],
@@ -391,12 +393,12 @@ export async function readLocally(file, ctx, onProgress = () => {}) {
 }
 
 function describe(cat, flights, hotel) {
-  if (cat === "airfare" && flights.length) return `Flight ${flights.map((f) => [f.from, f.to].filter(Boolean).join("→") || f.number).join(", ")}`;
+  if (cat === "airfare" && flights.length) return T("Flight") + " " + `${flights.map((f) => [f.from, f.to].filter(Boolean).join("→") || f.number).join(", ")}`;
   if (cat === "lodging" && hotel?.check_in && hotel?.check_out) {
     const n = Math.round((new Date(hotel.check_out) - new Date(hotel.check_in)) / 86400000);
-    return n > 0 ? `Hotel ${n} night${n > 1 ? "s" : ""}` : "Hotel";
+    return n > 0 ? T("Hotel") + " " + P(n, "{n} night", "{n} nights") : T("Hotel");
   }
-  return { taxi: "Taxi / ride", meals: "Meal", train: "Train / transport ticket", parking: "Parking / tolls", fuel: "Fuel" }[cat] || "";
+  return T({ taxi: "Taxi / ride", meals: "Meal", train: "Train / transport ticket", parking: "Parking / tolls", fuel: "Fuel" }[cat] || "");
 }
 
 export async function warmUpOcr(onProgress) {

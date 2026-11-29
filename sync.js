@@ -5,6 +5,8 @@
 //   receipts/<tripId>/<fileId>-r<rev>.<ext>   the receipt files themselves
 // Conflicts are resolved per trip: the most recently edited copy wins.
 
+import { T } from "./i18n.js";
+
 const API = "https://api.github.com";
 
 export class SyncError extends Error {
@@ -89,20 +91,20 @@ export class GitHubStore {
 export async function verifyConnection(token, repoInput) {
   const tmp = new GitHubStore({ owner: "", repo: "", token: token.trim() });
   const u = await tmp.call("GET", "/user");
-  if (u.status === 401) throw new SyncError("GitHub did not accept this key. Check that you copied all of it and that it has not expired.", 401);
+  if (u.status === 401) throw new SyncError(T("GitHub did not accept this key. Check that you copied all of it and that it has not expired."), 401);
   let login = "";
   if (u.ok) login = (await u.json()).login;
   let [owner, repo] = repoInput.includes("/") ? repoInput.trim().split("/") : [login, repoInput.trim()];
-  if (!owner) throw new SyncError("Enter the repository as owner/name.", 0);
+  if (!owner) throw new SyncError(T("Enter the repository as owner/name."), 0);
   const r = await tmp.call("GET", `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`);
   if (r.status === 404 || r.status === 403)
-    throw new SyncError(`Can't reach the repository “${owner}/${repo}”. Check its name and that the key was given access to it.`, r.status);
-  if (!r.ok) throw new SyncError(`GitHub error ${r.status}`, r.status);
+    throw new SyncError(T("Can't reach the repository “{repo}”. Check its name and that the key was given access to it.", { repo: `${owner}/${repo}` }), r.status);
+  if (!r.ok) throw new SyncError(T("GitHub error {status}", { status: r.status }), r.status);
   const j = await r.json();
   if (!j.private)
-    throw new SyncError(`“${owner}/${repo}” is PUBLIC, so your receipts would be visible to anyone. Make it private (repository Settings → General → Danger zone → Change visibility) and try again.`, 0);
+    throw new SyncError(T("“{repo}” is PUBLIC, so your receipts would be visible to anyone. Make it private (repository Settings → General → Danger zone → Change visibility) and try again.", { repo: `${owner}/${repo}` }), 0);
   if (j.permissions && j.permissions.push === false)
-    throw new SyncError("This key can only read the repository. Give it Contents: “Read and write” permission.", 0);
+    throw new SyncError(T("This key can only read the repository. Give it Contents: “Read and write” permission."), 0);
   return { owner: j.owner.login, repo: j.name, token: token.trim() };
 }
 

@@ -6,6 +6,7 @@ import { readLocally } from "./local-reader.js";
 import { editImage } from "./image-editor.js";
 import { GitHubStore, verifyConnection, runSync, SyncError } from "./sync.js";
 import qrcode from "./vendor/qrcode.js";
+import { T, P, getLang, setLang, locale, withLang, applyStatic } from "./i18n.js";
 
 /* ------------------------------------------------------------------ */
 /* Constants                                                           */
@@ -35,6 +36,7 @@ const CATEGORIES = [
 ];
 const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.key, c]));
 const GROUPS = ["Transport", "Lodging", "Meals", "Other"];
+const catLabel = (k) => T(CAT[k]?.label || k || "Other");
 
 /* ------------------------------------------------------------------ */
 /* Small helpers                                                       */
@@ -51,7 +53,7 @@ const todayISO = () => new Date().toISOString().slice(0, 10);
 function fmtMoney(n, ccy) {
   const v = Number(n) || 0;
   try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency: ccy || "EUR" }).format(v);
+    return new Intl.NumberFormat(locale(), { style: "currency", currency: ccy || "EUR" }).format(v);
   } catch {
     return `${v.toFixed(2)} ${ccy || ""}`.trim();
   }
@@ -60,7 +62,7 @@ function fmtDate(iso) {
   if (!iso) return "";
   const d = new Date(iso + "T00:00:00");
   if (isNaN(d)) return iso;
-  return d.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric" });
+  return d.toLocaleDateString(locale(), { day: "2-digit", month: "short", year: "numeric" });
 }
 function daysInclusive(a, b) {
   if (!a || !b) return 0;
@@ -188,7 +190,7 @@ const urlCache = new Map(); // fileId -> objectURL
 function newTrip() {
   return {
     id: uid(),
-    name: "New business trip",
+    name: T("New business trip"),
     createdAt: new Date().toISOString(),
     traveler: {
       name: settings.travelerName || "",
@@ -260,20 +262,20 @@ function renderTripList() {
     ? sorted
         .map(
           (t) => `<li data-id="${t.id}" class="${trip?.id === t.id ? "active" : ""}">${esc(t.name)}
-            <span class="small muted">${t.startDate ? fmtDate(t.startDate) : "no dates yet"}${t.destination ? " · " + esc(t.destination) : ""}</span></li>`
+            <span class="small muted">${t.startDate ? fmtDate(t.startDate) : T("no dates yet")}${t.destination ? " · " + esc(t.destination) : ""}</span></li>`
         )
         .join("")
-    : `<li class="muted small">No trips yet</li>`;
+    : `<li class="muted small">${T("No trips yet")}</li>`;
 }
 
 function renderHeader() {
-  $("#trip-title").textContent = trip.name || "Untitled trip";
+  $("#trip-title").textContent = trip.name || T("Untitled trip");
   const bits = [];
   if (trip.destination) bits.push(trip.destination);
   if (trip.startDate) bits.push(`${fmtDate(trip.startDate)} – ${fmtDate(trip.endDate || trip.startDate)}`);
   const d = daysInclusive(trip.startDate, trip.endDate);
-  if (d) bits.push(`${d} day${d > 1 ? "s" : ""}`);
-  bits.push(`${trip.expenses.length} expense${trip.expenses.length === 1 ? "" : "s"}`);
+  if (d) bits.push(P(d, "{n} day", "{n} days"));
+  bits.push(P(trip.expenses.length, "{n} expense", "{n} expenses"));
   $("#trip-subtitle").textContent = bits.join(" · ");
 }
 
@@ -348,37 +350,37 @@ function renderInbox() {
         .map(
           (f) => `<li data-id="${f.id}">${fileThumb(f)}
           <span class="name" title="${esc(f.name)}">${esc(f.name)} <span class="muted small">${fmtSize(f.size)}</span></span>
-          ${isImage(f) ? `<button class="btn icon" data-act="edit" title="Rotate / crop / enhance">✂️</button>` : ""}
-          <button class="btn icon" data-act="view" title="Open">👁</button>
-          <button class="btn icon" data-act="manual" title="Enter details by hand">✍️</button>
-          <button class="btn icon" data-act="done" title="Mark as handled">✔</button>
-          <button class="btn icon danger" data-act="del" title="Remove">✕</button></li>`
+          ${isImage(f) ? `<button class="btn icon" data-act="edit" title="${T("Rotate / crop / enhance")}">✂️</button>` : ""}
+          <button class="btn icon" data-act="view" title="${T("Open")}">👁</button>
+          <button class="btn icon" data-act="manual" title="${T("Enter details by hand")}">✍️</button>
+          <button class="btn icon" data-act="done" title="${T("Mark as handled")}">✔</button>
+          <button class="btn icon danger" data-act="del" title="${T("Remove")}">✕</button></li>`
         )
         .join("")
-    : `<li class="muted small">Nothing waiting. Drop receipts above.</li>`;
+    : `<li class="muted small">${T("Nothing waiting. Drop receipts above.")}</li>`;
 
   $("#receipt-list").innerHTML = files.length
     ? files
         .map((f, i) => {
           const n = linkedExpenses(f.id).length;
           const badge = !f.processed
-            ? `<span class="badge warn">in inbox</span>`
+            ? `<span class="badge warn">${T("in inbox")}</span>`
             : n
-              ? `<span class="badge ok">${n} expense${n > 1 ? "s" : ""}</span>`
-              : `<span class="badge">itinerary / info</span>`;
+              ? `<span class="badge ok">${P(n, "{n} expense", "{n} expenses")}</span>`
+              : `<span class="badge">${T("itinerary / info")}</span>`;
           return `<li data-id="${f.id}">${fileThumb(f)}
           <span class="name" title="${esc(f.name)}"><strong>R${i + 1}</strong> · ${esc(f.name)}</span>${badge}
-          ${isImage(f) ? `<button class="btn icon" data-act="edit" title="Rotate / crop / enhance">✂️</button>` : ""}
-          <button class="btn icon" data-act="view" title="Open">👁</button>
-          <button class="btn icon" data-act="reread" title="Send back to inbox to read again">↺</button>
-          <button class="btn icon danger" data-act="del" title="Delete">✕</button></li>`;
+          ${isImage(f) ? `<button class="btn icon" data-act="edit" title="${T("Rotate / crop / enhance")}">✂️</button>` : ""}
+          <button class="btn icon" data-act="view" title="${T("Open")}">👁</button>
+          <button class="btn icon" data-act="reread" title="${T("Send back to inbox to read again")}">↺</button>
+          <button class="btn icon danger" data-act="del" title="${T("Delete")}">✕</button></li>`;
         })
         .join("")
-    : `<li class="muted small">No receipts yet.</li>`;
+    : `<li class="muted small">${T("No receipts yet.")}</li>`;
 
   $("#ai-hint").innerHTML = useClaude()
-    ? `Reading with Claude AI. <a href="#" class="link" id="lnk-settings">Change</a>`
-    : `Receipts are read on this device: free, no key needed, nothing is uploaded. Always check the amounts in the review step. You can also use ✍️ to type the details in yourself. <a href="#" class="link" id="lnk-settings">Reading options</a>`;
+    ? `${T("Reading with Claude AI.")} <a href="#" class="link" id="lnk-settings">${T("Change")}</a>`
+    : `${T("Receipts are read on this device: free, no key needed, nothing is uploaded. Always check the amounts in the review step. You can also use ✍️ to type the details in yourself.")} <a href="#" class="link" id="lnk-settings">${T("Reading options")}</a>`;
   $("#lnk-settings")?.addEventListener("click", (e) => {
     e.preventDefault();
     openSettings();
@@ -405,14 +407,14 @@ async function onFileListClick(e) {
     await dbPut("files", f);
     await saveTripNow();
     renderInbox();
-    toast("Moved back to the inbox.");
+    toast(T("Moved back to the inbox."));
   }
   if (act === "manual") {
     openExpenseDialog(null, { receiptId: f.id });
   }
   if (act === "del") {
     const n = linkedExpenses(f.id).length;
-    if (!confirm(`Delete "${f.name}"?${n ? ` ${n} expense(s) will lose their receipt link.` : ""}`)) return;
+    if (!confirm(T("Delete “{name}”?", { name: f.name }) + (n ? " " + T("{n} expense(s) will lose their receipt link.", { n }) : ""))) return;
     await dbDel("files", f.id);
     files = files.filter((x) => x.id !== f.id);
     trip.expenses.forEach((x) => x.receiptId === f.id && (x.receiptId = ""));
@@ -425,7 +427,7 @@ $("#receipt-list").addEventListener("click", onFileListClick);
 
 // Rotate / crop / enhance a receipt photo. A new revision replaces the old image.
 async function editReceipt(f) {
-  const res = await editImage(f.blob, { title: `Adjust “${f.name}”`, saveLabel: "Save photo" });
+  const res = await editImage(f.blob, { title: T("Adjust “{name}”", { name: f.name }), saveLabel: T("Save photo") });
   if (!res?.changed) return false;
   f.blob = res.blob;
   f.type = "image/jpeg";
@@ -439,7 +441,7 @@ async function editReceipt(f) {
   await dbPut("files", f);
   await saveTripNow();
   renderAll();
-  toast(f.processed ? "Photo saved. Use ↺ to read it again." : "Photo saved.");
+  toast(f.processed ? T("Photo saved. Use ↺ to read it again.") : T("Photo saved."));
   return true;
 }
 
@@ -486,7 +488,7 @@ async function addFiles(list, quiet = false) {
   }
   if (n) await saveTripNow();
   renderInbox();
-  if (n && !quiet) toast(`${n} file${n > 1 ? "s" : ""} added to the inbox.`);
+  if (n && !quiet) toast(P(n, "{n} file added to the inbox.", "{n} files added to the inbox."));
   return added;
 }
 
@@ -516,7 +518,7 @@ document.addEventListener("paste", (e) => {
 });
 $("#btn-add-email").addEventListener("click", () => {
   const txt = $("#email-text").value.trim();
-  if (!txt) return toast("Paste the email text first.");
+  if (!txt) return toast(T("Paste the email text first."));
   const subj = (txt.match(/^subject:\s*(.+)$/im)?.[1] || txt.split("\n")[0]).slice(0, 60);
   const f = new File([txt], `Email – ${subj}.txt`, { type: "text/plain" });
   addFiles([f]);
@@ -616,6 +618,7 @@ Rules:
 - Restaurant bills: "meals" unless clients/guests are clearly present → "entertainment". Fill attendees if names are listed.
 - A document may contain zero expenses (e.g. itinerary only) — that is fine.
 - currency: ISO code. € → EUR, £ → GBP, $ → USD unless the context clearly indicates another dollar.
+- Write "description", "summary" and "document_type" in ${getLang() === "el" ? "Greek" : "English"}. Keep vendor names as printed.
 
 Trip context: ${trip.name || "business trip"}${trip.destination ? ", destination " + trip.destination : ""}${
     trip.startDate ? `, travel dates ${trip.startDate} to ${trip.endDate || trip.startDate}` : ""
@@ -625,7 +628,7 @@ Trip context: ${trip.name || "business trip"}${trip.destination ? ", destination
 async function fileToContent(f) {
   if (isImage(f)) {
     const ok = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-    if (!ok.includes(f.type)) throw new Error(`Image format ${f.type || "unknown"} can't be read — convert it to JPG or PNG.`);
+    if (!ok.includes(f.type)) throw new Error(T("Image format {type} can't be read — convert it to JPG or PNG.", { type: f.type || "?" }));
     return [{ type: "image", source: { type: "base64", media_type: f.type, data: await blobToBase64(f.blob) } }];
   }
   if (isPDF(f)) {
@@ -652,8 +655,8 @@ async function extractFromFile(client, f) {
     system: systemPrompt(),
     messages: [{ role: "user", content }],
   });
-  if (resp.stop_reason === "refusal") throw new Error("The document could not be processed (declined).");
-  if (resp.stop_reason === "max_tokens") throw new Error("The document was too long to finish reading.");
+  if (resp.stop_reason === "refusal") throw new Error(T("The document could not be processed (declined)."));
+  if (resp.stop_reason === "max_tokens") throw new Error(T("The document was too long to finish reading."));
   const text = resp.content
     .filter((b) => b.type === "text")
     .map((b) => b.text)
@@ -667,7 +670,7 @@ function useClaude() {
 
 async function analyzeInbox() {
   const pending = files.filter((f) => !f.processed);
-  if (!pending.length) return toast("The inbox is empty — add receipts first.");
+  if (!pending.length) return toast(T("The inbox is empty — add receipts first."));
   if (!useClaude()) return analyzeLocally(pending);
   const client = new Anthropic({ apiKey: settings.apiKey, dangerouslyAllowBrowser: true, maxRetries: 3 });
   const btn = $("#btn-analyze");
@@ -676,7 +679,7 @@ async function analyzeInbox() {
   const results = [];
   const errors = [];
   let done = 0;
-  status.textContent = `Reading ${pending.length} document(s)…`;
+  status.textContent = T("Reading {n} document(s)…", { n: pending.length });
 
   const queue = [...pending];
   const worker = async () => {
@@ -687,20 +690,20 @@ async function analyzeInbox() {
       } catch (err) {
         console.error(err);
         let msg = err?.message || String(err);
-        if (err instanceof Anthropic.AuthenticationError) msg = "API key was rejected — check it in Settings.";
-        else if (err instanceof Anthropic.RateLimitError) msg = "Rate limited — wait a minute and try again.";
-        else if (err instanceof Anthropic.APIConnectionError) msg = "Could not reach the Claude API — check your connection.";
+        if (err instanceof Anthropic.AuthenticationError) msg = T("API key was rejected — check it in Settings.");
+        else if (err instanceof Anthropic.RateLimitError) msg = T("Rate limited — wait a minute and try again.");
+        else if (err instanceof Anthropic.APIConnectionError) msg = T("Could not reach the Claude API — check your connection.");
         errors.push({ file: f, msg });
       }
       done++;
-      status.textContent = `Read ${done} of ${pending.length}…`;
+      status.textContent = T("Read {done} of {n}…", { done, n: pending.length });
     }
   };
   await Promise.all([worker(), worker(), worker()]);
   btn.disabled = false;
   status.textContent = errors.length
-    ? `Finished with problems: ${errors.map((e) => `"${e.file.name}": ${e.msg}`).join(" · ")}`
-    : `Finished reading ${results.length} document(s).`;
+    ? T("Finished with problems:") + " " + errors.map((e) => `"${e.file.name}": ${e.msg}`).join(" · ")
+    : T("Finished reading {n} document(s).", { n: results.length });
   if (results.length) openReview(results);
 }
 $("#btn-analyze").addEventListener("click", analyzeInbox);
@@ -715,12 +718,12 @@ async function analyzeLocally(pending) {
   const ctx = { baseCurrency: trip.baseCurrency, startDate: trip.startDate, endDate: trip.endDate };
   for (let i = 0; i < pending.length; i++) {
     const f = pending[i];
-    const label = `Reading ${i + 1} of ${pending.length}: ${f.name}`;
+    const label = T("Reading {i} of {n}: {name}", { i: i + 1, n: pending.length, name: f.name });
     status.textContent = label + "…";
     try {
       const data = await readLocally(f, ctx, (m) => {
         if (m?.status === "recognizing text") status.textContent = `${label} (${Math.round((m.progress || 0) * 100)}%)`;
-        else if (m?.status && /load/i.test(m.status)) status.textContent = `${label} (preparing text recognition, first time only…)`;
+        else if (m?.status && /load/i.test(m.status)) status.textContent = `${label} (${T("preparing text recognition, first time only…")})`;
       });
       results.push({ file: f, data });
     } catch (err) {
@@ -730,8 +733,8 @@ async function analyzeLocally(pending) {
   }
   btn.disabled = false;
   status.textContent = errors.length
-    ? `Finished with problems: ${errors.map((e) => `"${e.file.name}": ${e.msg}`).join(" · ")}`
-    : `Finished reading ${results.length} document(s).`;
+    ? T("Finished with problems:") + " " + errors.map((e) => `"${e.file.name}": ${e.msg}`).join(" · ")
+    : T("Finished reading {n} document(s).", { n: results.length });
   if (results.length) openReview(results);
 }
 
@@ -792,7 +795,7 @@ function openReview(results) {
 
   const row = (it, i, cells) =>
     `<tr><td><input type="checkbox" data-i="${i}" ${it.dup ? "" : "checked"} /></td>${cells}<td class="small muted">${esc(it.file.name)}${
-      it.dup ? ' <span class="badge warn">possible duplicate</span>' : ""
+      it.dup ? ` <span class="badge warn">${T("possible duplicate")}</span>` : ""
     }</td></tr>`;
   const ex = items.map((it, i) => [it, i]).filter(([it]) => it.kind === "expense");
   const fl = items.map((it, i) => [it, i]).filter(([it]) => it.kind === "flight");
@@ -802,36 +805,36 @@ function openReview(results) {
     .map(
       ({ file, data }) =>
         `<div class="small"><strong>${esc(file.name)}</strong> — ${esc(data.document_type)}: ${esc(data.summary)}${
-          data._text ? ` <details><summary class="link">text that was read</summary><pre class="ocr-text">${esc(data._text.slice(0, 4000))}</pre></details>` : ""
+          data._text ? ` <details><summary class="link">${T("text that was read")}</summary><pre class="ocr-text">${esc(data._text.slice(0, 4000))}</pre></details>` : ""
         }</div>`
     )
     .join("");
   if (results.some((r) => r.data._local))
-    html += `<p class="warning small">Read on this device. Please check each <strong>amount</strong> and <strong>date</strong> against the receipt before adding.</p>`;
-  const catOpts = (sel) => CATEGORIES.map((c) => `<option value="${c.key}" ${c.key === sel ? "selected" : ""}>${c.icon} ${c.label}</option>`).join("");
+    html += `<p class="warning small">${T("Read on this device. Please check each amount and date against the receipt before adding.")}</p>`;
+  const catOpts = (sel) => CATEGORIES.map((c) => `<option value="${c.key}" ${c.key === sel ? "selected" : ""}>${c.icon} ${T(c.label)}</option>`).join("");
   if (ex.length)
-    html += `<h4>Expenses <span class="small muted">(you can correct anything here)</span></h4><div class="table-wrap"><table class="grid review-edit"><tr><th></th><th>Date</th><th>Category</th><th>Vendor / description</th><th class="num">Amount</th><th>Ccy</th><th>Paid by</th><th>Source</th></tr>${ex
+    html += `<h4>${T("Expenses")} <span class="small muted">(${T("you can correct anything here")})</span></h4><div class="table-wrap"><table class="grid review-edit"><tr><th></th><th>${T("Date")}</th><th>${T("Category")}</th><th>${T("Vendor / description")}</th><th class="num">${T("Amount")}</th><th>${T("Ccy")}</th><th>${T("Paid by")}</th><th>${T("Source")}</th></tr>${ex
       .map(([it, i]) =>
         row(
           it,
           i,
           `<td><input type="date" data-e="${i}" data-k="date" value="${esc(it.x.date)}" /></td>
           <td><select data-e="${i}" data-k="category">${catOpts(it.x.category)}</select></td>
-          <td><input data-e="${i}" data-k="vendor" value="${esc(it.x.vendor)}" placeholder="Vendor" /><input data-e="${i}" data-k="description" value="${esc(it.x.description)}" placeholder="Description" /></td>
+          <td><input data-e="${i}" data-k="vendor" value="${esc(it.x.vendor)}" placeholder="${T("Vendor")}" /><input data-e="${i}" data-k="description" value="${esc(it.x.description)}" placeholder="${T("Description")}" /></td>
           <td class="num"><input type="number" step="0.01" data-e="${i}" data-k="amount" value="${esc(it.x.amount)}" style="width:90px" /></td>
           <td><input data-e="${i}" data-k="currency" value="${esc(normCcy(it.x.currency))}" maxlength="3" style="width:60px" /></td>
-          <td><select data-e="${i}" data-k="payment"><option value="personal">Me</option><option value="company" ${it.x.payment === "company" ? "selected" : ""}>Company</option></select></td>`
+          <td><select data-e="${i}" data-k="payment"><option value="personal">${T("Me")}</option><option value="company" ${it.x.payment === "company" ? "selected" : ""}>${T("Company")}</option></select></td>`
         )
       )
       .join("")}</table></div>`;
   if (fl.length)
-    html += `<h4>Flights / trains</h4><div class="table-wrap"><table class="grid"><tr><th></th><th>Date</th><th>No.</th><th>Route</th><th>Times</th><th>Source</th></tr>${fl
+    html += `<h4>${T("Flights / trains")}</h4><div class="table-wrap"><table class="grid"><tr><th></th><th>${T("Date")}</th><th>${T("No.")}</th><th>${T("Route")}</th><th>${T("Times")}</th><th>${T("Source")}</th></tr>${fl
       .map(([it, i]) =>
         row(it, i, `<td>${esc(it.x.date)}</td><td>${esc(it.x.carrier)} ${esc(it.x.number)}</td><td>${esc(it.x.from)} → ${esc(it.x.to)}</td><td>${esc(it.x.depart)}–${esc(it.x.arrive)}</td>`)
       )
       .join("")}</table></div>`;
   if (ho.length)
-    html += `<h4>Hotel stays</h4><div class="table-wrap"><table class="grid"><tr><th></th><th>Hotel</th><th>City</th><th>Dates</th><th>Source</th></tr>${ho
+    html += `<h4>${T("Hotel stays")}</h4><div class="table-wrap"><table class="grid"><tr><th></th><th>${T("Hotel")}</th><th>${T("City")}</th><th>${T("Dates")}</th><th>${T("Source")}</th></tr>${ho
       .map(([it, i]) => row(it, i, `<td>${esc(it.x.name)}</td><td>${esc(it.x.city)}</td><td>${esc(it.x.check_in)} → ${esc(it.x.check_out)}</td>`))
       .join("")}</table></div>`;
 
@@ -841,10 +844,10 @@ function openReview(results) {
   if (hints.end_date && !trip.endDate) hintRows.push(["endDate", "Return date", hints.end_date]);
   if (hints.traveler_name && !trip.traveler.name) hintRows.push(["traveler.name", "Traveller name", hints.traveler_name]);
   if (hintRows.length)
-    html += `<h4>Trip details</h4>${hintRows
-      .map(([k, l, v]) => `<label class="check"><input type="checkbox" data-hint="${k}" data-val="${esc(v)}" checked /> ${l}: <strong>${esc(v)}</strong></label><br/>`)
+    html += `<h4>${T("Trip details")}</h4>${hintRows
+      .map(([k, l, v]) => `<label class="check"><input type="checkbox" data-hint="${k}" data-val="${esc(v)}" checked /> ${T(l)}: <strong>${esc(v)}</strong></label><br/>`)
       .join("")}`;
-  if (!items.length && !hintRows.length) html += `<p>Nothing to add was found in these documents. They are kept as attachments.</p>`;
+  if (!items.length && !hintRows.length) html += `<p>${T("Nothing to add was found in these documents. They are kept as attachments.")}</p>`;
 
   $("#review-body").innerHTML = html;
   $("#review-dialog").showModal();
@@ -904,7 +907,7 @@ $("#review-dialog").addEventListener("close", async () => {
   renderTripList();
   renderAll();
   if (ne && trip.expenses.some((e) => baseAmount(e) == null)) fillRates(true);
-  toast(`Added ${ne} expense(s). Check the Expenses tab.`);
+  toast(T("Added {n} expense(s). Check the Expenses tab.", { n: ne }));
 });
 
 /* ------------------------------------------------------------------ */
@@ -941,22 +944,22 @@ const inp = (field, val, type = "text", extra = "") => `<input data-f="${field}"
 
 function renderItinerary() {
   $("#flights-table").innerHTML =
-    `<tr><th>Type</th><th>Date</th><th>Carrier</th><th>No.</th><th>From</th><th>To</th><th>Dep.</th><th>Arr.</th><th>Class</th><th>Booking ref</th><th></th></tr>` +
+    `<tr><th>${T("Type")}</th><th>${T("Date")}</th><th>${T("Carrier")}</th><th>${T("No.")}</th><th>${T("From")}</th><th>${T("To")}</th><th>${T("Dep.")}</th><th>${T("Arr.")}</th><th>${T("Class")}</th><th>${T("Booking ref")}</th><th></th></tr>` +
     (trip.flights.length
       ? trip.flights
           .map(
             (f) => `<tr data-id="${f.id}">
-      <td><select data-f="mode">${["flight", "train", "bus", "ferry"].map((m) => `<option ${f.mode === m ? "selected" : ""}>${m}</option>`).join("")}</select></td>
+      <td><select data-f="mode">${["flight", "train", "bus", "ferry"].map((m) => `<option value="${m}" ${f.mode === m ? "selected" : ""}>${T(m)}</option>`).join("")}</select></td>
       <td>${inp("date", f.date, "date")}</td><td>${inp("carrier", f.carrier)}</td><td>${inp("number", f.number)}</td>
       <td>${inp("from", f.from)}</td><td>${inp("to", f.to)}</td><td>${inp("depart", f.depart, "time")}</td><td>${inp("arrive", f.arrive, "time")}</td>
       <td>${inp("cabin", f.cabin)}</td><td>${inp("bookingRef", f.bookingRef)}</td>
       <td><button class="btn icon danger" data-act="del">✕</button></td></tr>`
           )
           .join("")
-      : `<tr><td colspan="11" class="muted small">No segments yet — they are filled in automatically from tickets and booking emails.</td></tr>`);
+      : `<tr><td colspan="11" class="muted small">${T("No segments yet — they are filled in automatically from tickets and booking emails.")}</td></tr>`);
 
   $("#hotels-table").innerHTML =
-    `<tr><th>Hotel</th><th>City</th><th>Check-in</th><th>Check-out</th><th class="num">Nights</th><th>Confirmation</th><th></th></tr>` +
+    `<tr><th>${T("Hotel")}</th><th>${T("City")}</th><th>${T("Check-in")}</th><th>${T("Check-out")}</th><th class="num">${T("Nights")}</th><th>${T("Confirmation")}</th><th></th></tr>` +
     (trip.hotels.length
       ? trip.hotels
           .map(
@@ -966,7 +969,7 @@ function renderItinerary() {
       <td><button class="btn icon danger" data-act="del">✕</button></td></tr>`
           )
           .join("")
-      : `<tr><td colspan="7" class="muted small">No hotel stays yet.</td></tr>`);
+      : `<tr><td colspan="7" class="muted small">${T("No hotel stays yet.")}</td></tr>`);
 }
 function bindItineraryTable(sel, key) {
   const t = $(sel);
@@ -1009,13 +1012,13 @@ function sortedExpenses() {
 
 function expenseIssues(e) {
   const out = [];
-  if (!e.receiptId) out.push("no receipt");
-  if (baseAmount(e) == null) out.push("exchange rate missing");
-  if (!e.date) out.push("no date");
+  if (!e.receiptId) out.push(T("no receipt"));
+  if (baseAmount(e) == null) out.push(T("exchange rate missing"));
+  if (!e.date) out.push(T("no date"));
   else if (trip.startDate && trip.endDate && (e.date < trip.startDate || e.date > trip.endDate) && e.category !== "airfare" && e.category !== "lodging" && e.category !== "visa" && e.category !== "insurance")
-    out.push("outside trip dates");
-  if (!(Number(e.amount) > 0)) out.push("amount is zero");
-  if ((e.category === "entertainment") && !e.attendees) out.push("attendees missing");
+    out.push(T("outside trip dates"));
+  if (!(Number(e.amount) > 0)) out.push(T("amount is zero"));
+  if ((e.category === "entertainment") && !e.attendees) out.push(T("attendees missing"));
   return out;
 }
 
@@ -1045,7 +1048,8 @@ function totals() {
     const full = Math.max(days - 2, 0);
     const travel = Math.min(days, 2);
     perDiem = round2(trip.perDiem.rate * (full + travel * pct));
-    perDiemDays = pct === 1 ? `${days} day(s) × ${fmtMoney(trip.perDiem.rate, trip.baseCurrency)}` : `${full} full day(s) + ${travel} travel day(s) at ${Math.round(pct * 100)}% × ${fmtMoney(trip.perDiem.rate, trip.baseCurrency)}`;
+    const rateTxt = fmtMoney(trip.perDiem.rate, trip.baseCurrency);
+    perDiemDays = pct === 1 ? T("{days} day(s) × {rate}", { days, rate: rateTxt }) : T("{full} full day(s) + {travel} travel day(s) at {pct}% × {rate}", { full, travel, pct: Math.round(pct * 100), rate: rateTxt });
   }
   const advance = round2(trip.advance || 0);
   const due = round2(personal + perDiem - advance);
@@ -1056,7 +1060,7 @@ function renderExpenses() {
   const base = trip.baseCurrency;
   const list = sortedExpenses();
   $("#expenses-table").innerHTML =
-    `<tr><th>Date</th><th>Category</th><th>Vendor / description</th><th class="num">Amount</th><th class="num">${esc(base)}</th><th>Paid</th><th>Receipt</th><th>Check</th></tr>` +
+    `<tr><th>${T("Date")}</th><th>${T("Category")}</th><th>${T("Vendor / description")}</th><th class="num">${T("Amount")}</th><th class="num">${esc(base)}</th><th>${T("Paid")}</th><th>${T("Receipt")}</th><th>${T("Check")}</th></tr>` +
     (list.length
       ? list
           .map((e) => {
@@ -1064,32 +1068,32 @@ function renderExpenses() {
             const issues = expenseIssues(e);
             return `<tr class="clickable" data-id="${e.id}">
         <td>${fmtDate(e.date)}</td>
-        <td>${CAT[e.category]?.icon || ""} ${esc(CAT[e.category]?.label || e.category)}</td>
+        <td>${CAT[e.category]?.icon || ""} ${esc(catLabel(e.category))}</td>
         <td>${esc(e.vendor)}<div class="small muted">${esc(e.description)}</div></td>
         <td class="num">${fmtMoney(e.amount, e.currency)}</td>
-        <td class="num">${b == null ? '<span class="badge warn">rate?</span>' : fmtMoney(b, base)}</td>
-        <td>${e.payment === "company" ? '<span class="badge">company</span>' : '<span class="badge ok">me</span>'}</td>
+        <td class="num">${b == null ? `<span class="badge warn">${T("rate?")}</span>` : fmtMoney(b, base)}</td>
+        <td>${e.payment === "company" ? `<span class="badge">${T("company")}</span>` : `<span class="badge ok">${T("me")}</span>`}</td>
         <td>${e.receiptId ? receiptNo(e.receiptId) : "—"}</td>
         <td>${issues.map((i) => `<span class="badge warn">${esc(i)}</span>`).join(" ")}</td></tr>`;
           })
           .join("")
-      : `<tr><td colspan="8" class="muted small">No expenses yet. Add receipts in the first tab, or click “+ Add expense”.</td></tr>`);
+      : `<tr><td colspan="8" class="muted small">${T("No expenses yet. Add receipts in the first tab, or click “+ Add expense”.")}</td></tr>`);
 
   const t = totals();
   $("#expense-totals").innerHTML = `
-    <span>Total spent: <strong>${fmtMoney(t.total, base)}</strong></span>
-    <span>Paid by company: <strong>${fmtMoney(t.company, base)}</strong></span>
-    <span>Paid by me: <strong>${fmtMoney(t.personal, base)}</strong></span>
-    ${t.perDiem ? `<span>Per diem: <strong>${fmtMoney(t.perDiem, base)}</strong></span>` : ""}
-    <span>Due to me: <strong>${fmtMoney(t.due, base)}</strong></span>`;
+    <span>${T("Total spent:")} <strong>${fmtMoney(t.total, base)}</strong></span>
+    <span>${T("Paid by company:")} <strong>${fmtMoney(t.company, base)}</strong></span>
+    <span>${T("Paid by me:")} <strong>${fmtMoney(t.personal, base)}</strong></span>
+    ${t.perDiem ? `<span>${T("Per diem:")} <strong>${fmtMoney(t.perDiem, base)}</strong></span>` : ""}
+    <span>${T("Due to me:")} <strong>${fmtMoney(t.due, base)}</strong></span>`;
 
   const warns = [];
-  if (t.missing) warns.push(`${t.missing} expense(s) in a foreign currency have no exchange rate yet — click “Fill exchange rates” or enter them.`);
+  if (t.missing) warns.push(T("{n} expense(s) in a foreign currency have no exchange rate yet — click “Fill exchange rates” or enter them.", { n: t.missing }));
   const noRec = trip.expenses.filter((e) => !e.receiptId).length;
-  if (noRec) warns.push(`${noRec} expense(s) have no receipt attached.`);
-  if (!trip.startDate || !trip.endDate) warns.push("Trip dates are not set (Trip details tab).");
-  if (!trip.purpose) warns.push("Business purpose is empty (Trip details tab) — most expense offices require it.");
-  $("#expense-warnings").innerHTML = warns.length ? `<div class="warning"><strong>Before submitting:</strong><ul>${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : "";
+  if (noRec) warns.push(T("{n} expense(s) have no receipt attached.", { n: noRec }));
+  if (!trip.startDate || !trip.endDate) warns.push(T("Trip dates are not set (Trip details tab)."));
+  if (!trip.purpose) warns.push(T("Business purpose is empty (Trip details tab) — most expense offices require it."));
+  $("#expense-warnings").innerHTML = warns.length ? `<div class="warning"><strong>${T("Before submitting:")}</strong><ul>${warns.map((w) => `<li>${esc(w)}</li>`).join("")}</ul></div>` : "";
 }
 
 $("#expenses-table").addEventListener("click", (e) => {
@@ -1104,8 +1108,8 @@ function openExpenseDialog(exp, preset = {}) {
   editingExpense = exp;
   editingFromInbox = preset.receiptId && !exp ? preset.receiptId : null;
   const form = $("#expense-form");
-  form.category.innerHTML = CATEGORIES.map((c) => `<option value="${c.key}">${c.icon} ${c.label}</option>`).join("");
-  form.receiptId.innerHTML = `<option value="">— none —</option>` + files.map((f, i) => `<option value="${f.id}">R${i + 1} · ${esc(f.name)}</option>`).join("");
+  form.category.innerHTML = CATEGORIES.map((c) => `<option value="${c.key}">${c.icon} ${T(c.label)}</option>`).join("");
+  form.receiptId.innerHTML = `<option value="">${T("— none —")}</option>` + files.map((f, i) => `<option value="${f.id}">R${i + 1} · ${esc(f.name)}</option>`).join("");
   $$(".base-ccy").forEach((s) => (s.textContent = trip.baseCurrency));
   const e = exp || {
     date: trip.startDate || todayISO(),
@@ -1122,7 +1126,7 @@ function openExpenseDialog(exp, preset = {}) {
     ...preset,
   };
   for (const k of ["date", "category", "vendor", "description", "amount", "currency", "rate", "payment", "attendees", "receiptId", "notes"]) form[k].value = e[k] ?? "";
-  $("#expense-dialog-title").textContent = exp ? "Edit expense" : "New expense";
+  $("#expense-dialog-title").textContent = exp ? T("Edit expense") : T("New expense");
   $("#btn-expense-delete").hidden = !exp;
   $("#expense-dialog").showModal();
   if (editingFromInbox) {
@@ -1162,7 +1166,7 @@ $("#expense-dialog").addEventListener("close", async () => {
   if (data.rate == null) fillRates(true);
 });
 $("#btn-expense-delete").addEventListener("click", async () => {
-  if (!editingExpense || !confirm("Delete this expense?")) return;
+  if (!editingExpense || !confirm(T("Delete this expense?"))) return;
   trip.expenses = trip.expenses.filter((x) => x !== editingExpense);
   $("#expense-dialog").close("cancel");
   await saveTripNow();
@@ -1174,7 +1178,7 @@ $("#btn-expense-delete").addEventListener("click", async () => {
 async function fillRates(quiet = false) {
   const base = trip.baseCurrency;
   const todo = trip.expenses.filter((e) => e.currency && e.currency !== base && !e.rate);
-  if (!todo.length) return quiet || toast("All expenses already have exchange rates.");
+  if (!todo.length) return quiet || toast(T("All expenses already have exchange rates."));
   let ok = 0;
   const failed = new Set();
   for (const e of todo) {
@@ -1186,7 +1190,7 @@ async function fillRates(quiet = false) {
       const rate = j.rates?.[base];
       if (!rate) throw new Error("no rate");
       e.rate = rate;
-      e.notes = e.notes && /ECB rate/.test(e.notes) ? e.notes : [e.notes, `ECB rate of ${j.date}`].filter(Boolean).join("; ");
+      e.notes = e.notes && /ECB|ΕΚΤ/.test(e.notes) ? e.notes : [e.notes, T("ECB rate of {date}", { date: j.date })].filter(Boolean).join("; ");
       ok++;
     } catch {
       failed.add(e.currency);
@@ -1196,7 +1200,7 @@ async function fillRates(quiet = false) {
   renderExpenses();
   if (currentTab() === "report") renderReport();
   toast(
-    `Filled ${ok} exchange rate(s).${failed.size ? ` Couldn't find rates for ${[...failed].join(", ")} — please enter them by hand (use your card statement rate).` : ""}`,
+    T("Filled {n} exchange rate(s).", { n: ok }) + (failed.size ? " " + T("Couldn't find rates for {list} — please enter them by hand (use your card statement rate).", { list: [...failed].join(", ") }) : ""),
     6000
   );
 }
@@ -1222,47 +1226,47 @@ function buildReport() {
   const flags = [];
   list.forEach((e) => {
     const iss = expenseIssues(e);
-    if (iss.length) flags.push(`${fmtDate(e.date)} ${e.vendor || CAT[e.category]?.label}: ${iss.join(", ")}`);
+    if (iss.length) flags.push(`${fmtDate(e.date)} ${e.vendor || catLabel(e.category)}: ${iss.join(", ")}`);
   });
-  if (trip.perDiem?.enabled && list.some((e) => e.category === "meals")) flags.push("Per diem claimed and meal receipts also listed — check your company policy.");
+  if (trip.perDiem?.enabled && list.some((e) => e.category === "meals")) flags.push(T("Per diem claimed and meal receipts also listed — check your company policy."));
 
   const groupsUsed = GROUPS.filter((g) => t.byGroup[g]);
   const days = Object.keys(t.byDay).sort();
 
   const html = `<div class="rpt">
   <div class="rpt-head">
-    <div><h1>Travel Expense Report</h1><div>${esc(trip.name)}</div></div>
-    <div style="text-align:right"><div><strong>Report no.</strong> ${reportNumber()}</div><div><strong>Date</strong> ${fmtDate(todayISO())}</div><div><strong>Currency</strong> ${esc(base)}</div></div>
+    <div><h1>${T("Travel Expense Report")}</h1><div>${esc(trip.name)}</div></div>
+    <div style="text-align:right"><div><strong>${T("Report no.")}</strong> ${reportNumber()}</div><div><strong>${T("Date")}</strong> ${fmtDate(todayISO())}</div><div><strong>${T("Currency")}</strong> ${esc(base)}</div></div>
   </div>
 
-  <h2>Employee</h2>
+  <h2>${T("Employee")}</h2>
   <dl class="kv">
-    <dt>Name</dt><dd>${esc(tr.name)}</dd><dt>Employee ID</dt><dd>${esc(tr.employeeId)}</dd>
-    <dt>Department</dt><dd>${esc(tr.department)}</dd><dt>Cost centre</dt><dd>${esc(tr.costCenter)}</dd>
-    <dt>Email</dt><dd>${esc(tr.email)}</dd><dt>Approver</dt><dd>${esc(tr.manager)}</dd>
+    <dt>${T("Name")}</dt><dd>${esc(tr.name)}</dd><dt>${T("Employee ID")}</dt><dd>${esc(tr.employeeId)}</dd>
+    <dt>${T("Department")}</dt><dd>${esc(tr.department)}</dd><dt>${T("Cost centre")}</dt><dd>${esc(tr.costCenter)}</dd>
+    <dt>${T("Email")}</dt><dd>${esc(tr.email)}</dd><dt>${T("Approver")}</dt><dd>${esc(tr.manager)}</dd>
   </dl>
 
-  <h2>Trip</h2>
+  <h2>${T("Trip")}</h2>
   <dl class="kv">
-    <dt>Purpose</dt><dd style="grid-column: span 3">${esc(trip.purpose) || "<em>— not given —</em>"}</dd>
-    <dt>Destination</dt><dd>${esc(trip.destination)}</dd><dt>Client / customer</dt><dd>${esc(trip.client)}</dd>
-    <dt>Departure</dt><dd>${fmtDate(trip.startDate)}</dd><dt>Return</dt><dd>${fmtDate(trip.endDate)}</dd>
-    <dt>Duration</dt><dd>${t.days ? `${t.days} day(s)` : ""}${nights ? `, ${nights} hotel night(s)` : ""}</dd><dt>Receipts</dt><dd>${files.length}</dd>
+    <dt>${T("Purpose")}</dt><dd style="grid-column: span 3">${esc(trip.purpose) || `<em>${T("— not given —")}</em>`}</dd>
+    <dt>${T("Destination")}</dt><dd>${esc(trip.destination)}</dd><dt>${T("Client / customer")}</dt><dd>${esc(trip.client)}</dd>
+    <dt>${T("Departure")}</dt><dd>${fmtDate(trip.startDate)}</dd><dt>${T("Return")}</dt><dd>${fmtDate(trip.endDate)}</dd>
+    <dt>${T("Duration")}</dt><dd>${t.days ? P(t.days, "{n} day", "{n} days") : ""}${nights ? ", " + P(nights, "{n} hotel night", "{n} hotel nights") : ""}</dd><dt>${T("Receipts")}</dt><dd>${files.length}</dd>
   </dl>
 
   ${
     trip.flights.length
-      ? `<h2>Travel itinerary</h2><table><tr><th>Date</th><th>Type</th><th>Carrier / no.</th><th>From</th><th>To</th><th>Dep.</th><th>Arr.</th><th>Class</th><th>Booking ref</th></tr>
+      ? `<h2>${T("Travel itinerary")}</h2><table><tr><th>${T("Date")}</th><th>${T("Type")}</th><th>${T("Carrier / no.")}</th><th>${T("From")}</th><th>${T("To")}</th><th>${T("Dep.")}</th><th>${T("Arr.")}</th><th>${T("Class")}</th><th>${T("Booking ref")}</th></tr>
     ${trip.flights
       .map(
-        (f) => `<tr><td>${fmtDate(f.date)}</td><td>${esc(f.mode)}</td><td>${esc(f.carrier)} ${esc(f.number)}</td><td>${esc(f.from)}</td><td>${esc(f.to)}</td><td>${esc(f.depart)}</td><td>${esc(f.arrive)}</td><td>${esc(f.cabin)}</td><td>${esc(f.bookingRef)}</td></tr>`
+        (f) => `<tr><td>${fmtDate(f.date)}</td><td>${esc(T(f.mode || ""))}</td><td>${esc(f.carrier)} ${esc(f.number)}</td><td>${esc(f.from)}</td><td>${esc(f.to)}</td><td>${esc(f.depart)}</td><td>${esc(f.arrive)}</td><td>${esc(f.cabin)}</td><td>${esc(f.bookingRef)}</td></tr>`
       )
       .join("")}</table>`
       : ""
   }
   ${
     trip.hotels.length
-      ? `<h2>Accommodation</h2><table><tr><th>Hotel</th><th>City</th><th>Check-in</th><th>Check-out</th><th class="num">Nights</th><th>Confirmation</th></tr>
+      ? `<h2>${T("Accommodation")}</h2><table><tr><th>${T("Hotel")}</th><th>${T("City")}</th><th>${T("Check-in")}</th><th>${T("Check-out")}</th><th class="num">${T("Nights")}</th><th>${T("Confirmation")}</th></tr>
     ${trip.hotels
       .map(
         (h) => `<tr><td>${esc(h.name)}</td><td>${esc(h.city)}</td><td>${fmtDate(h.checkIn)}</td><td>${fmtDate(h.checkOut)}</td><td class="num">${nightsBetween(h.checkIn, h.checkOut)}</td><td>${esc(h.confirmation)}</td></tr>`
@@ -1271,64 +1275,64 @@ function buildReport() {
       : ""
   }
 
-  <h2>Summary</h2>
+  <h2>${T("Summary")}</h2>
   <div class="summary">
     <table>
-      <tr><th>Category</th><th class="num">Amount (${esc(base)})</th></tr>
+      <tr><th>${T("Category")}</th><th class="num">${T("Amount")} (${esc(base)})</th></tr>
       ${CATEGORIES.filter((c) => t.byCat[c.key])
-        .map((c) => `<tr><td>${c.label}</td><td class="num">${m(t.byCat[c.key])}</td></tr>`)
+        .map((c) => `<tr><td>${T(c.label)}</td><td class="num">${m(t.byCat[c.key])}</td></tr>`)
         .join("")}
-      ${t.perDiem ? `<tr><td>Per diem / daily allowance</td><td class="num">${m(t.perDiem)}</td></tr>` : ""}
-      <tr class="total"><td>Total cost of trip</td><td class="num">${m(t.total + t.perDiem)}</td></tr>
+      ${t.perDiem ? `<tr><td>${T("Per diem / daily allowance")}</td><td class="num">${m(t.perDiem)}</td></tr>` : ""}
+      <tr class="total"><td>${T("Total cost of trip")}</td><td class="num">${m(t.total + t.perDiem)}</td></tr>
     </table>
     <table>
-      <tr><th>Reimbursement</th><th class="num">${esc(base)}</th></tr>
-      <tr><td>Total expenses</td><td class="num">${m(t.total)}</td></tr>
-      <tr><td>Less: paid directly by company</td><td class="num">− ${m(t.company)}</td></tr>
-      <tr><td>Paid personally by employee</td><td class="num">${m(t.personal)}</td></tr>
-      ${t.perDiem ? `<tr><td>Add: per diem<div class="small">${esc(t.perDiemDays)}</div></td><td class="num">${m(t.perDiem)}</td></tr>` : ""}
-      ${t.advance ? `<tr><td>Less: cash advance received</td><td class="num">− ${m(t.advance)}</td></tr>` : ""}
-      <tr class="total due"><td>${t.due >= 0 ? "Amount due to employee" : "Amount owed back to company"}</td><td class="num">${m(Math.abs(t.due))}</td></tr>
+      <tr><th>${T("Reimbursement")}</th><th class="num">${esc(base)}</th></tr>
+      <tr><td>${T("Total expenses")}</td><td class="num">${m(t.total)}</td></tr>
+      <tr><td>${T("Less: paid directly by company")}</td><td class="num">− ${m(t.company)}</td></tr>
+      <tr><td>${T("Paid personally by employee")}</td><td class="num">${m(t.personal)}</td></tr>
+      ${t.perDiem ? `<tr><td>${T("Add: per diem")}<div class="small">${esc(t.perDiemDays)}</div></td><td class="num">${m(t.perDiem)}</td></tr>` : ""}
+      ${t.advance ? `<tr><td>${T("Less: cash advance received")}</td><td class="num">− ${m(t.advance)}</td></tr>` : ""}
+      <tr class="total due"><td>${t.due >= 0 ? T("Amount due to employee") : T("Amount owed back to company")}</td><td class="num">${m(Math.abs(t.due))}</td></tr>
     </table>
   </div>
-  ${t.missing ? `<div class="flags"><strong>Note:</strong> ${t.missing} expense(s) are excluded from totals because the exchange rate is missing.</div>` : ""}
+  ${t.missing ? `<div class="flags"><strong>${T("Note:")}</strong> ${T("{n} expense(s) are excluded from totals because the exchange rate is missing.", { n: t.missing })}</div>` : ""}
 
   ${
     days.length
-      ? `<h2>Daily breakdown</h2><table><tr><th>Date</th>${groupsUsed.map((g) => `<th class="num">${g}</th>`).join("")}<th class="num">Total</th></tr>
+      ? `<h2>${T("Daily breakdown")}</h2><table><tr><th>${T("Date")}</th>${groupsUsed.map((g) => `<th class="num">${T(g)}</th>`).join("")}<th class="num">${T("Total")}</th></tr>
     ${days
       .map((d) => {
         const row = t.byDay[d];
         const sum = Object.values(row).reduce((a, b) => a + b, 0);
-        return `<tr><td>${d === "—" ? "no date" : fmtDate(d)}</td>${groupsUsed.map((g) => `<td class="num">${row[g] ? m(row[g]) : ""}</td>`).join("")}<td class="num">${m(sum)}</td></tr>`;
+        return `<tr><td>${d === "—" ? T("no date") : fmtDate(d)}</td>${groupsUsed.map((g) => `<td class="num">${row[g] ? m(row[g]) : ""}</td>`).join("")}<td class="num">${m(sum)}</td></tr>`;
       })
       .join("")}
-    <tr class="total"><td>Total</td>${groupsUsed.map((g) => `<td class="num">${m(t.byGroup[g])}</td>`).join("")}<td class="num">${m(t.total)}</td></tr></table>`
+    <tr class="total"><td>${T("Total")}</td>${groupsUsed.map((g) => `<td class="num">${m(t.byGroup[g])}</td>`).join("")}<td class="num">${m(t.total)}</td></tr></table>`
       : ""
   }
 
-  <h2>Itemised expenses</h2>
+  <h2>${T("Itemised expenses")}</h2>
   <table>
-    <tr><th>#</th><th>Date</th><th>Category</th><th>Vendor / description</th><th class="num">Amount</th><th class="num">Rate</th><th class="num">${esc(base)}</th><th>Paid by</th><th>Receipt</th></tr>
+    <tr><th>#</th><th>${T("Date")}</th><th>${T("Category")}</th><th>${T("Vendor / description")}</th><th class="num">${T("Amount")}</th><th class="num">${T("Rate")}</th><th class="num">${esc(base)}</th><th>${T("Paid by")}</th><th>${T("Receipt")}</th></tr>
     ${list
       .map((e, i) => {
         const b = baseAmount(e);
-        return `<tr><td>${i + 1}</td><td>${fmtDate(e.date)}</td><td>${esc(CAT[e.category]?.label || e.category)}</td>
-        <td>${esc(e.vendor)}${e.description ? `<div class="small">${esc(e.description)}</div>` : ""}${e.attendees ? `<div class="small">Attendees: ${esc(e.attendees)}</div>` : ""}${
+        return `<tr><td>${i + 1}</td><td>${fmtDate(e.date)}</td><td>${esc(catLabel(e.category))}</td>
+        <td>${esc(e.vendor)}${e.description ? `<div class="small">${esc(e.description)}</div>` : ""}${e.attendees ? `<div class="small">${T("Attendees:")} ${esc(e.attendees)}</div>` : ""}${
           e.notes ? `<div class="small"><em>${esc(e.notes)}</em></div>` : ""
         }</td>
-        <td class="num">${fmtMoney(e.amount, e.currency)}</td><td class="num">${e.currency === base ? "" : e.rate ? Number(e.rate).toFixed(4) : "?"}</td>
-        <td class="num">${b == null ? "—" : m(b)}</td><td>${e.payment === "company" ? "Company" : "Employee"}</td><td>${e.receiptId ? receiptNo(e.receiptId) : "missing"}</td></tr>`;
+        <td class="num">${fmtMoney(e.amount, e.currency)}</td><td class="num">${e.currency === base ? "" : e.rate ? Number(e.rate).toLocaleString(locale(), { minimumFractionDigits: 4, maximumFractionDigits: 4 }) : "?"}</td>
+        <td class="num">${b == null ? "—" : m(b)}</td><td>${e.payment === "company" ? T("Company") : T("Employee")}</td><td>${e.receiptId ? receiptNo(e.receiptId) : T("missing")}</td></tr>`;
       })
       .join("")}
-    ${t.perDiem ? `<tr><td></td><td></td><td>Per diem</td><td>${esc(t.perDiemDays)}</td><td></td><td></td><td class="num">${m(t.perDiem)}</td><td>Allowance</td><td>n/a</td></tr>` : ""}
-    <tr class="total"><td colspan="6">Total</td><td class="num">${m(t.total + t.perDiem)}</td><td colspan="2"></td></tr>
+    ${t.perDiem ? `<tr><td></td><td></td><td>${T("Per diem")}</td><td>${esc(t.perDiemDays)}</td><td></td><td></td><td class="num">${m(t.perDiem)}</td><td>${T("Allowance")}</td><td>—</td></tr>` : ""}
+    <tr class="total"><td colspan="6">${T("Total")}</td><td class="num">${m(t.total + t.perDiem)}</td><td colspan="2"></td></tr>
   </table>
-  ${flags.length ? `<div class="flags"><strong>Items to review:</strong><ul>${flags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>` : ""}
-  ${trip.notes ? `<h2>Notes</h2><p>${esc(trip.notes)}</p>` : ""}
+  ${flags.length ? `<div class="flags"><strong>${T("Items to review:")}</strong><ul>${flags.map((f) => `<li>${esc(f)}</li>`).join("")}</ul></div>` : ""}
+  ${trip.notes ? `<h2>${T("Notes")}</h2><p>${esc(trip.notes)}</p>` : ""}
 
-  <p class="small" style="margin-top:18px">I certify that these expenses were incurred wholly, exclusively and necessarily for business purposes and have not been claimed elsewhere.</p>
-  <div class="sign"><div>Employee signature &amp; date</div><div>Approved by (manager) &amp; date</div><div>Finance / expenses office</div></div>
+  <p class="small" style="margin-top:18px">${T("I certify that these expenses were incurred wholly, exclusively and necessarily for business purposes and have not been claimed elsewhere.")}</p>
+  <div class="sign"><div>${T("Employee signature & date")}</div><div>${T("Approved by (manager) & date")}</div><div>${T("Finance / expenses office")}</div></div>
 
   ${$("#opt-receipts").checked && files.length ? receiptsAppendix() : ""}
   </div>`;
@@ -1336,19 +1340,20 @@ function buildReport() {
 }
 
 function receiptsAppendix() {
-  return `<div class="receipts-section"><h2>Receipts</h2><div class="receipts">${files
+  return `<div class="receipts-section"><h2>${T("Receipts")}</h2><div class="receipts">${files
     .map((f, i) => {
       const exps = linkedExpenses(f.id);
       const cap = `<div class="cap"><strong>R${i + 1}</strong> · ${esc(f.name)}${exps.length ? " — " + exps.map((e) => `${fmtDate(e.date)} ${esc(e.vendor)} ${fmtMoney(e.amount, e.currency)}`).join("; ") : ""}</div>`;
-      if (isImage(f)) return `<div class="receipt"><img src="${fileURL(f)}" alt="Receipt R${i + 1}" />${cap}</div>`;
-      if (isPDF(f)) return `<div class="receipt">📄 PDF document — attach the original file.${cap}</div>`;
+      if (isImage(f)) return `<div class="receipt"><img src="${fileURL(f)}" alt="R${i + 1}" />${cap}</div>`;
+      if (isPDF(f)) return `<div class="receipt">📄 ${T("PDF document — attach the original file.")}${cap}</div>`;
       return `<div class="receipt"><div class="email-text" data-id="${f.id}"></div>${cap}</div>`;
     })
     .join("")}</div></div>`;
 }
 // Build the report, then fill in the text of email receipts for the appendix.
+const reportLang = () => $("#report-lang")?.value || getLang();
 async function renderReport() {
-  buildReport();
+  withLang(reportLang(), buildReport);
   for (const el of $$("#report .email-text")) {
     const f = files.find((x) => x.id === el.dataset.id);
     if (!f) continue;
@@ -1364,27 +1369,27 @@ $("#btn-print").addEventListener("click", async () => {
   const imgs = $$("#report img");
   await Promise.all(imgs.map((i) => (i.complete ? null : new Promise((r) => (i.onload = i.onerror = r)))));
   const old = document.title;
-  document.title = `Expense report ${reportNumber()} ${trip.traveler?.name || ""}`.trim();
+  document.title = `${withLang(reportLang(), () => T("Expense report"))} ${reportNumber()} ${trip.traveler?.name || ""}`.trim();
   window.print();
   document.title = old;
 });
 
-$("#btn-csv").addEventListener("click", () => {
+$("#btn-csv").addEventListener("click", () => withLang(reportLang(), () => {
   const base = trip.baseCurrency;
   const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const rows = [["Report no.", "Traveller", "Employee ID", "Trip", "Purpose", "Date", "Category", "Vendor", "Description", "Amount", "Currency", "Exchange rate", `Amount ${base}`, "Paid by", "Receipt", "Attendees", "Notes"]];
+  const rows = [["Report no.", "Traveller", "Employee ID", "Trip", "Purpose", "Date", "Category", "Vendor", "Description", "Amount", "Currency", "Exchange rate"].map((h) => T(h)).concat([`${T("Amount")} ${base}`], ["Paid by", "Receipt", "Attendees", "Notes"].map((h) => T(h)))];
   for (const e of sortedExpenses()) {
     const b = baseAmount(e);
     rows.push([
-      reportNumber(), trip.traveler?.name, trip.traveler?.employeeId, trip.name, trip.purpose, e.date, CAT[e.category]?.label || e.category, e.vendor, e.description,
-      e.amount, e.currency, e.currency === base ? 1 : e.rate ?? "", b ?? "", e.payment === "company" ? "Company" : "Employee", e.receiptId ? receiptNo(e.receiptId) : "", e.attendees, e.notes,
+      reportNumber(), trip.traveler?.name, trip.traveler?.employeeId, trip.name, trip.purpose, e.date, catLabel(e.category), e.vendor, e.description,
+      e.amount, e.currency, e.currency === base ? 1 : e.rate ?? "", b ?? "", e.payment === "company" ? T("Company") : T("Employee"), e.receiptId ? receiptNo(e.receiptId) : "", e.attendees, e.notes,
     ]);
   }
   const t = totals();
-  if (t.perDiem) rows.push([reportNumber(), trip.traveler?.name, trip.traveler?.employeeId, trip.name, trip.purpose, trip.startDate, "Per diem", "", t.perDiemDays, t.perDiem, base, 1, t.perDiem, "Allowance", "", "", ""]);
+  if (t.perDiem) rows.push([reportNumber(), trip.traveler?.name, trip.traveler?.employeeId, trip.name, trip.purpose, trip.startDate, T("Per diem"), "", t.perDiemDays, t.perDiem, base, 1, t.perDiem, T("Allowance"), "", "", ""]);
   const csv = "﻿" + rows.map((r) => r.map(q).join(",")).join("\r\n");
   download(`${safeName(trip.name)}_expenses.csv`, csv, "text/csv;charset=utf-8");
-});
+}));
 
 /* ------------------------------------------------------------------ */
 /* Trips: create / delete / backup / import                            */
@@ -1403,7 +1408,7 @@ $("#trip-list").addEventListener("click", (e) => {
   if (li) openTrip(li.dataset.id);
 });
 $("#btn-delete-trip").addEventListener("click", async () => {
-  if (!confirm(`Delete the trip "${trip.name}" with all its expenses and receipts? This cannot be undone. (Tip: make a JSON backup first.)`)) return;
+  if (!confirm(T("Delete the trip “{name}” with all its expenses and receipts? This cannot be undone. (Tip: make a JSON backup first.)", { name: trip.name }))) return;
   for (const f of files) await dbDel("files", f.id);
   await dbDel("trips", trip.id);
   if (trip._sha) tombstones.add(trip.id);
@@ -1430,7 +1435,7 @@ $("#import-file").addEventListener("change", async (e) => {
   try {
     const data = JSON.parse(await file.text());
     const t = data.trip || data;
-    if (!t || typeof t !== "object" || !Array.isArray(t.expenses ?? [])) throw new Error("not a trip file");
+    if (!t || typeof t !== "object" || !Array.isArray(t.expenses ?? [])) throw new Error(T("not a trip file"));
     const fresh = { ...newTrip(), ...t, traveler: { ...newTrip().traveler, ...(t.traveler || {}) }, perDiem: { ...newTrip().perDiem, ...(t.perDiem || {}) } };
     fresh.flights = (fresh.flights || []).map((x) => ({ id: uid(), ...x }));
     fresh.hotels = (fresh.hotels || []).map((x) => ({ id: uid(), ...x }));
@@ -1447,9 +1452,9 @@ $("#import-file").addEventListener("change", async (e) => {
     trips.push(fresh);
     await dbPut("trips", fresh);
     await openTrip(fresh.id);
-    toast(`Imported "${fresh.name}".`);
+    toast(T("Imported “{name}”.", { name: fresh.name }));
   } catch (err) {
-    alert("Could not import this file: " + err.message);
+    alert(T("Could not import this file:") + " " + err.message);
   }
 });
 
@@ -1461,10 +1466,16 @@ function openSettings() {
   const f = $("#settings-form");
   for (const k of ["apiKey", "defaultCurrency", "travelerName", "employeeId", "department", "costCenter", "manager"]) f[k].value = settings[k] || "";
   f.reader.value = settings.reader === "claude" ? "claude" : "local";
+  f.lang.value = getLang();
   $("#apikey-row").hidden = f.reader.value !== "claude";
   $("#settings-dialog").showModal();
 }
 $("#btn-settings").addEventListener("click", openSettings);
+$("#btn-open-sync").addEventListener("click", () => {
+  $("#settings-dialog").close("cancel");
+  renderSyncDialog();
+  $("#sync-dialog").showModal();
+});
 $("#settings-form").addEventListener("change", (e) => {
   if (e.target.name === "reader") $("#apikey-row").hidden = e.target.value !== "claude";
 });
@@ -1476,12 +1487,13 @@ $("#settings-dialog").addEventListener("close", () => {
   settings.reader = f.reader.value;
   if (settings.reader === "claude" && !settings.apiKey) {
     settings.reader = "local";
-    toast("No API key entered, so receipts will be read on this device.");
+    toast(T("No API key entered, so receipts will be read on this device."));
   }
   settings._profileDirty = true;
   saveSettings();
+  if (f.lang.value !== getLang()) applyLanguage(f.lang.value);
   if (trip) renderInbox();
-  toast("Settings saved.");
+  toast(T("Settings saved."));
   scheduleSync();
 });
 
@@ -1490,6 +1502,7 @@ $("#settings-dialog").addEventListener("close", () => {
 /* ------------------------------------------------------------------ */
 
 const QUICK_CATS = ["meals", "taxi", "lodging", "airfare", "train", "parking", "fuel", "other"];
+const SHORT = { meals: "Meals", taxi: "Taxi", lodging: "Hotel", airfare: "Flight", train: "Train", parking: "Parking", fuel: "Fuel", other: "Other" };
 
 function stepsBar(active) {
   const s = [
@@ -1498,7 +1511,7 @@ function stepsBar(active) {
     ["✅", "Check & save"],
   ];
   return `<ol class="steps">${s
-    .map(([i, l], k) => `<li class="st${k + 1} ${k + 1 === active ? "active" : k + 1 < active ? "done" : ""}"><span>${k + 1 < active ? "✓" : i}</span>${l}</li>`)
+    .map(([i, l], k) => `<li class="st${k + 1} ${k + 1 === active ? "active" : k + 1 < active ? "done" : ""}"><span>${k + 1 < active ? "✓" : i}</span>${T(l)}</li>`)
     .join("")}</ol>`;
 }
 
@@ -1509,12 +1522,12 @@ async function ensureTripForQuickAdd() {
   const current = trips.find((t) => t.startDate && t.startDate <= today && (t.endDate || t.startDate) >= today);
   if (current || trips.length) return openTrip((current || trips[0]).id);
   const t = newTrip();
-  t.name = `Business trip ${fmtDate(today)}`;
+  t.name = T("Business trip {date}", { date: fmtDate(today) });
   t.autoDates = true; // dates follow the receipts until the user sets them
   trips.push(t);
   await dbPut("trips", t);
   await openTrip(t.id);
-  toast("New trip created. Add its details later in “Trip details”.");
+  toast(T("New trip created. Add its details later in “Trip details”."));
 }
 
 $("#fab").addEventListener("click", async () => {
@@ -1525,7 +1538,7 @@ $("#fab").addEventListener("click", async () => {
 $("#quick-dialog").addEventListener("cancel", (e) => {
   if ($("#quick-dialog").classList.contains("step2")) return e.preventDefault(); // still reading
   renderAll();
-  toast("Kept in the inbox. You can finish it later.");
+  toast(T("Kept in the inbox. You can finish it later."));
 });
 $("#quick-sheet").addEventListener("click", (e) => {
   const a = e.target.closest("[data-q]")?.dataset.q;
@@ -1561,11 +1574,11 @@ async function quickAdd(file) {
   if (file.type.startsWith("image/")) {
     const res = await editImage(file, {
       header: stepsBar(1),
-      title: "Crop and straighten the receipt",
-      saveLabel: "Next →",
+      title: T("Crop and straighten the receipt"),
+      saveLabel: T("Next →"),
       enhance: !!settings.quickEnhance,
     });
-    if (!res) return toast("Cancelled. Nothing was added.");
+    if (!res) return toast(T("Cancelled. Nothing was added."));
     if (res.changed) file = new File([res.blob], (file.name || "receipt").replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
   }
   const [rec] = await addFiles([file], true);
@@ -1574,7 +1587,7 @@ async function quickAdd(file) {
   // 2. Read
   const dlg = $("#quick-dialog");
   dlg.className = "quick step2";
-  dlg.innerHTML = `${stepsBar(2)}<div class="quick-reading"><div class="spinner"></div><p id="q-status">Reading the receipt…</p><div class="bar"><div id="q-bar"></div></div></div>`;
+  dlg.innerHTML = `${stepsBar(2)}<div class="quick-reading"><div class="spinner"></div><p id="q-status">${T("Reading the receipt…")}</p><div class="bar"><div id="q-bar"></div></div></div>`;
   dlg.showModal();
   let data = null;
   try {
@@ -1585,8 +1598,8 @@ async function quickAdd(file) {
       data = await readLocally(rec, { baseCurrency: trip.baseCurrency, startDate: trip.startDate, endDate: trip.endDate }, (m) => {
         if (m?.status === "recognizing text") {
           $("#q-bar") && ($("#q-bar").style.width = Math.round((m.progress || 0) * 100) + "%");
-          $("#q-status") && ($("#q-status").textContent = "Reading the text…");
-        } else if (m?.status && /load/i.test(m.status) && $("#q-status")) $("#q-status").textContent = "Preparing text recognition (first time only)…";
+          $("#q-status") && ($("#q-status").textContent = T("Reading the text…"));
+        } else if (m?.status && /load/i.test(m.status) && $("#q-status")) $("#q-status").textContent = T("Preparing text recognition (first time only)…");
       });
     }
   } catch (err) {
@@ -1616,34 +1629,34 @@ function quickForm(rec, x, failed) {
     attendees: x?.attendees || "",
   };
   const note = failed
-    ? `<p class="q-note warn">Couldn't read this one, so please type the amount.</p>`
+    ? `<p class="q-note warn">${T("Couldn't read this one, so please type the amount.")}</p>`
     : x
-      ? `<p class="q-note">Found these details. Please check them against the photo.</p>`
-      : `<p class="q-note warn">No total was found. Please type the amount.</p>`;
+      ? `<p class="q-note">${T("Found these details. Please check them against the photo.")}</p>`
+      : `<p class="q-note warn">${T("No total was found. Please type the amount.")}</p>`;
   dlg.className = "quick step3";
   dlg.innerHTML = `${stepsBar(3)}
     <div class="quick-body">
-      <div class="q-photo">${isImage(rec) ? `<img src="${fileURL(rec)}" alt="Receipt" />` : `<div class="thumb big">${isPDF(rec) ? "📄" : "✉️"}</div>`}</div>
+      <div class="q-photo">${isImage(rec) ? `<img src="${fileURL(rec)}" alt="${T("Receipt")}" />` : `<div class="thumb big">${isPDF(rec) ? "📄" : "✉️"}</div>`}</div>
       <div class="q-form">
         ${note}
-        <label class="q-amount-label">Amount
+        <label class="q-amount-label">${T("Amount")}
           <div class="q-amount"><input id="q-amount" inputmode="decimal" autocomplete="off" value="${esc(v.amount)}" placeholder="0,00" /><input id="q-ccy" maxlength="3" value="${esc(v.currency)}" /></div>
         </label>
-        <label>Date<input id="q-date" type="date" value="${esc(v.date)}" /></label>
-        <div class="q-label">Category</div>
-        <div class="cat-chips">${QUICK_CATS.map((k) => `<button type="button" data-cat="${k}" class="${k === v.category ? "on" : ""}">${CAT[k].icon}<span>${CAT[k].label.split(" /")[0]}</span></button>`).join("")}</div>
-        <select id="q-cat">${CATEGORIES.map((c) => `<option value="${c.key}" ${c.key === v.category ? "selected" : ""}>${c.icon} ${c.label}</option>`).join("")}</select>
-        <label>Vendor / shop<input id="q-vendor" value="${esc(v.vendor)}" /></label>
-        <label>Description (optional)<input id="q-desc" value="${esc(v.description)}" /></label>
-        <label id="q-att-row" ${["meals", "entertainment"].includes(v.category) ? "" : "hidden"}>Attendees (for client meals)<input id="q-att" value="${esc(v.attendees)}" /></label>
-        <div class="q-label">Who paid?</div>
-        <div class="seg" id="q-pay"><button type="button" data-pay="personal" class="${v.payment === "personal" ? "on" : ""}">💳 I paid</button><button type="button" data-pay="company" class="${v.payment === "company" ? "on" : ""}">🏢 Company paid</button></div>
+        <label>${T("Date")}<input id="q-date" type="date" value="${esc(v.date)}" /></label>
+        <div class="q-label">${T("Category")}</div>
+        <div class="cat-chips">${QUICK_CATS.map((k) => `<button type="button" data-cat="${k}" class="${k === v.category ? "on" : ""}">${CAT[k].icon}<span>${T(SHORT[k])}</span></button>`).join("")}</div>
+        <select id="q-cat">${CATEGORIES.map((c) => `<option value="${c.key}" ${c.key === v.category ? "selected" : ""}>${c.icon} ${T(c.label)}</option>`).join("")}</select>
+        <label>${T("Vendor / shop")}<input id="q-vendor" value="${esc(v.vendor)}" /></label>
+        <label>${T("Description (optional)")}<input id="q-desc" value="${esc(v.description)}" /></label>
+        <label id="q-att-row" ${["meals", "entertainment"].includes(v.category) ? "" : "hidden"}>${T("Attendees (for client meals)")}<input id="q-att" value="${esc(v.attendees)}" /></label>
+        <div class="q-label">${T("Who paid?")}</div>
+        <div class="seg" id="q-pay"><button type="button" data-pay="personal" class="${v.payment === "personal" ? "on" : ""}">💳 ${T("I paid")}</button><button type="button" data-pay="company" class="${v.payment === "company" ? "on" : ""}">🏢 ${T("Company paid")}</button></div>
       </div>
     </div>
     <div class="quick-actions">
-      <button type="button" class="btn" data-qa="later">Later</button>
-      <button type="button" class="btn next" data-qa="again">Save + next 📷</button>
-      <button type="button" class="btn save big" data-qa="save">Save ✓</button>
+      <button type="button" class="btn" data-qa="later">${T("Later")}</button>
+      <button type="button" class="btn next" data-qa="again">${T("Save + next")} 📷</button>
+      <button type="button" class="btn save big" data-qa="save">${T("Save")} ✓</button>
     </div>`;
   if (!dlg.open) dlg.showModal();
   const setCat = (k) => {
@@ -1661,13 +1674,13 @@ function quickForm(rec, x, failed) {
     if (a === "later") {
       dlg.close();
       renderAll();
-      return toast("Kept in the inbox. You can finish it later.");
+      return toast(T("Kept in the inbox. You can finish it later."));
     }
     const amount = Number(String($("#q-amount").value).replace(/\s/g, "").replace(/,(?=\d{1,2}$)/, ".").replace(/,/g, ""));
     if (!(amount > 0)) {
       $("#q-amount").focus();
       $("#q-amount").classList.add("invalid");
-      return toast("Please enter the amount.");
+      return toast(T("Please enter the amount."));
     }
     const ccy = ($("#q-ccy").value.trim() || base).toUpperCase();
     const exp = {
@@ -1695,7 +1708,7 @@ function quickForm(rec, x, failed) {
     dlg.close();
     renderAll();
     if (exp.rate == null) fillRates(true);
-    toast(`✓ Saved: ${fmtMoney(exp.amount, exp.currency)} · ${CAT[exp.category].label}`);
+    toast(`✓ ${T("Saved:")} ${fmtMoney(exp.amount, exp.currency)} · ${catLabel(exp.category)}`);
     if (a === "again") {
       $("#quick-sheet .sheet-trip").textContent = trip.name;
       $("#quick-sheet").showModal();
@@ -1794,7 +1807,7 @@ async function syncNow() {
     else if (openId && changed.has(openId)) {
       // reload the open trip with the newer copy from the other device
       await openTrip(openId);
-      toast("Updated with changes from your other device.");
+      toast(T("Updated with changes from your other device."));
     } else if (!openId && trips.length) await openTrip(trips[0].id);
     renderTripList();
   } catch (err) {
@@ -1803,7 +1816,7 @@ async function syncNow() {
       err instanceof SyncError && err.status === 0
         ? "offline"
         : err?.status === 401
-          ? "The sync key was rejected or has expired. Connect again."
+          ? T("The sync key was rejected or has expired. Connect again.")
           : err?.message || String(err);
   }
   syncState.running = false;
@@ -1817,12 +1830,12 @@ async function syncNow() {
 
 function renderSyncPill() {
   const p = $("#sync-pill");
-  let cls = "off", txt = "Sync off";
+  let cls = "off", txt = T("Sync off");
   if (syncCfg) {
-    if (syncState.running) [cls, txt] = ["busy", "Syncing…"];
-    else if (syncState.error === "offline") [cls, txt] = ["warn", "Offline"];
-    else if (syncState.error) [cls, txt] = ["err", "Sync problem"];
-    else [cls, txt] = ["ok", syncState.last ? "Synced " + new Date(syncState.last).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "Synced"];
+    if (syncState.running) [cls, txt] = ["busy", T("Syncing…")];
+    else if (syncState.error === "offline") [cls, txt] = ["warn", T("Offline")];
+    else if (syncState.error) [cls, txt] = ["err", T("Sync problem")];
+    else [cls, txt] = ["ok", syncState.last ? T("Synced") + " " + new Date(syncState.last).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) : T("Synced")];
   }
   p.className = "pill " + cls;
   p.innerHTML = `<span class="dot"></span>${esc(txt)}`;
@@ -1841,66 +1854,66 @@ function renderSyncDialog() {
   const body = $("#sync-body");
   if (!syncCfg) {
     body.innerHTML = `
-      <h3>Sync between your devices</h3>
-      <p class="muted small">Your trips and receipts are kept in a <strong>private</strong> GitHub repository in your own account, so your phone, tablet and computer all show the same data. It's free, and only you can see it.</p>
+      <h3>${T("Sync between your devices")}</h3>
+      <p class="muted small">${T("Your trips and receipts are kept in a private GitHub repository in your own account, so your phone, tablet and computer all show the same data. It's free, and only you can see it.")}</p>
       <ol class="setup-steps">
-        <li><strong>Create a private repository</strong> named <code>travel-expenses-data</code>. Choose <strong>Private</strong> and tick “Add a README file”.<br/>
-          <a class="btn" href="https://github.com/new?name=travel-expenses-data&visibility=private" target="_blank" rel="noopener">Open GitHub → New repository</a></li>
-        <li><strong>Create a key</strong> (a fine-grained token):<br/>
-          <a class="btn" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Open GitHub → New token</a>
+        <li><strong>${T("Create a private repository")}</strong> <code>travel-expenses-data</code>. ${T("Choose Private and tick “Add a README file”.")}<br/>
+          <a class="btn" href="https://github.com/new?name=travel-expenses-data&visibility=private" target="_blank" rel="noopener">${T("Open GitHub → New repository")}</a></li>
+        <li><strong>${T("Create a key")}</strong> ${T("(a fine-grained token):")}<br/>
+          <a class="btn" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">${T("Open GitHub → New token")}</a>
           <ul class="small">
-            <li>Token name: <em>Travel expenses</em>. Expiration: up to 1 year.</li>
-            <li>Repository access → <strong>Only select repositories</strong> → <em>travel-expenses-data</em></li>
-            <li>Permissions → Repository permissions → <strong>Contents → Read and write</strong></li>
-            <li>Click <strong>Generate token</strong> and copy it.</li>
+            <li>${T("Token name: Travel expenses. Expiration: up to 1 year.")}</li>
+            <li>${T("Repository access → Only select repositories → travel-expenses-data")}</li>
+            <li>${T("Permissions → Repository permissions → Contents → Read and write")}</li>
+            <li>${T("Click Generate token and copy it.")}</li>
           </ul></li>
-        <li><strong>Paste it here</strong>:</li>
+        <li><strong>${T("Paste it here:")}</strong></li>
       </ol>
       <form id="sync-connect" class="form-grid">
-        <label class="span2">Key (token)<input name="token" type="password" autocomplete="off" placeholder="github_pat_…" required /></label>
-        <label class="span2">Repository<input name="repo" value="travel-expenses-data" required /></label>
+        <label class="span2">${T("Key (token)")}<input name="token" type="password" autocomplete="off" placeholder="github_pat_…" required /></label>
+        <label class="span2">${T("Repository")}<input name="repo" value="travel-expenses-data" required /></label>
         <p class="span2 small err-text" id="sync-err"></p>
-        <div class="span2 row between"><button type="button" class="btn" data-close>Close</button><button class="btn primary">Connect</button></div>
+        <div class="span2 row between"><button type="button" class="btn" data-close>${T("Close")}</button><button class="btn primary">${T("Connect")}</button></div>
       </form>
-      <p class="muted small">Do this once. Then, to add your other devices, use “Connect another device”: it shows a QR code to scan with your phone or tablet.</p>`;
+      <p class="muted small">${T("Do this once. Then, to add your other devices, use “Connect another device”: it shows a QR code to scan with your phone or tablet.")}</p>`;
     $("#sync-connect").addEventListener("submit", async (e) => {
       e.preventDefault();
       const f = e.target;
       const btn = f.querySelector("button.primary");
       btn.disabled = true;
-      btn.textContent = "Checking…";
+      btn.textContent = T("Checking…");
       try {
         syncCfg = await verifyConnection(f.token.value, f.repo.value);
         lsSet("te-sync", syncCfg);
         renderSyncDialog();
         await syncNow();
-        toast("Connected. Your data is now synced.");
+        toast(T("Connected. Your data is now synced."));
       } catch (err) {
         $("#sync-err").textContent = err.message;
         btn.disabled = false;
-        btn.textContent = "Connect";
+        btn.textContent = T("Connect");
       }
     });
   } else {
     body.innerHTML = `
-      <h3>Sync between your devices</h3>
-      <p>Connected to <strong>github.com/${esc(syncCfg.owner)}/${esc(syncCfg.repo)}</strong> (private).</p>
+      <h3>${T("Sync between your devices")}</h3>
+      <p>${T("Connected to")} <strong>github.com/${esc(syncCfg.owner)}/${esc(syncCfg.repo)}</strong> (${T("private")}).</p>
       <p class="small ${syncState.error ? "err-text" : "muted"}">${
-        syncState.running ? "Syncing now…" : syncState.error === "offline" ? "No internet right now. Changes are saved here and will sync when you are back online." : syncState.error ? esc(syncState.error) : syncState.last ? "Last synced " + new Date(syncState.last).toLocaleString() : ""
+        syncState.running ? T("Syncing now…") : syncState.error === "offline" ? T("No internet right now. Changes are saved here and will sync when you are back online.") : syncState.error ? esc(syncState.error) : syncState.last ? T("Last synced") + " " + new Date(syncState.last).toLocaleString(locale()) : ""
       }</p>
       <div class="row wrap">
-        <button class="btn primary" id="btn-sync-now">⟳ Sync now</button>
-        <button class="btn" id="btn-show-qr">📱 Connect another device</button>
+        <button class="btn primary" id="btn-sync-now">⟳ ${T("Sync now")}</button>
+        <button class="btn" id="btn-show-qr">📱 ${T("Connect another device")}</button>
       </div>
       <div id="qr-box" hidden>
-        <p class="small">On your phone or tablet, open the camera and scan this code. Or send yourself the link and open it on the other device.</p>
+        <p class="small">${T("On your phone or tablet, open the camera and scan this code. Or send yourself the link and open it on the other device.")}</p>
         <div id="qr"></div>
-        <div class="row wrap"><button class="btn" id="btn-copy-link">Copy link</button></div>
-        <p class="small warn-text">⚠️ This code contains your sync key. Show it only to your own devices.</p>
+        <div class="row wrap"><button class="btn" id="btn-copy-link">${T("Copy link")}</button></div>
+        <p class="small warn-text">⚠️ ${T("This code contains your sync key. Show it only to your own devices.")}</p>
       </div>
       <div class="row between" style="margin-top:1rem">
-        <button class="btn danger" id="btn-disconnect">Disconnect this device</button>
-        <button class="btn" data-close>Close</button>
+        <button class="btn danger" id="btn-disconnect">${T("Disconnect this device")}</button>
+        <button class="btn" data-close>${T("Close")}</button>
       </div>`;
     $("#btn-sync-now").addEventListener("click", () => syncNow().then(renderSyncDialog));
     $("#btn-show-qr").addEventListener("click", () => {
@@ -1913,13 +1926,13 @@ function renderSyncDialog() {
     $("#btn-copy-link").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(connectLink());
-        toast("Link copied. Open it on your other device.");
+        toast(T("Link copied. Open it on your other device."));
       } catch {
-        prompt("Copy this link:", connectLink());
+        prompt(T("Copy this link:"), connectLink());
       }
     });
     $("#btn-disconnect").addEventListener("click", () => {
-      if (!confirm("Stop syncing on this device? Your data stays here and in the repository.")) return;
+      if (!confirm(T("Stop syncing on this device? Your data stays here and in the repository."))) return;
       syncCfg = null;
       lsSet("te-sync", null);
       renderSyncDialog();
@@ -1937,19 +1950,38 @@ async function handleConnectLink() {
   try {
     const cfg = JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")));
     if (!cfg.token || !cfg.repo || !cfg.owner) throw new Error("bad link");
-    if (syncCfg && syncCfg.token === cfg.token && syncCfg.repo === cfg.repo) return toast("This device is already connected.");
-    if (!confirm(`Connect this device to your synced trips (github.com/${cfg.owner}/${cfg.repo})?`)) return;
+    if (syncCfg && syncCfg.token === cfg.token && syncCfg.repo === cfg.repo) return toast(T("This device is already connected."));
+    if (!confirm(T("Connect this device to your synced trips (github.com/{repo})?", { repo: `${cfg.owner}/${cfg.repo}` }))) return;
     syncCfg = cfg;
     lsSet("te-sync", syncCfg);
-    toast("Connected. Downloading your trips…");
+    toast(T("Connected. Downloading your trips…"));
   } catch {
-    alert("This connect link is not valid. Create a new one on your other device.");
+    alert(T("This connect link is not valid. Create a new one on your other device."));
   }
 }
 
 /* ------------------------------------------------------------------ */
 /* Boot                                                                */
 /* ------------------------------------------------------------------ */
+
+// Language
+function applyLanguage(l, save = true) {
+  setLang(l);
+  if (save) {
+    settings.lang = getLang();
+    saveSettings();
+  }
+  applyStatic();
+  $("#lang-label").textContent = getLang() === "el" ? "EN" : "ΕΛ";
+  $("#report-lang").value = getLang();
+  renderSyncPill();
+  renderTripList();
+  if (trip) renderAll();
+  if ($("#sync-dialog").open) renderSyncDialog();
+}
+$("#btn-lang").addEventListener("click", () => applyLanguage(getLang() === "el" ? "en" : "el"));
+$("#report-lang").addEventListener("change", () => renderReport());
+applyLanguage(getLang(), false);
 
 trips = await dbGetAll("trips");
 let last = "";

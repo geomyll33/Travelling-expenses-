@@ -13,6 +13,10 @@ python3 -m http.server 8000
 
 It also works when hosted on GitHub Pages, Netlify and similar services.
 
+## Language
+
+The app is in **Greek** (Ελληνικά) or **English**. Switch with the 🌐 button at the top or in Settings. On first use it opens in Greek unless the browser is set to English. The report can be printed in either language, whatever the interface language (Report tab → Report language).
+
 ## Fast mode on your phone
 
 Tap the orange **📷 Add receipt** button (always in the bottom-right corner). Then:
@@ -71,6 +75,7 @@ Trips and receipts are stored in your browser (IndexedDB) on this device only. U
 - `index.html`: page layout and dialogs
 - `styles.css`: screen and print styles (A4)
 - `app.js`: all app logic
+- `i18n.js`, `lang/el.js`: interface language and Greek translations
 - `local-reader.js`: on-device reading (OCR + rules)
 - `image-editor.js`: rotate / straighten / crop / enhance photos
 - `sync.js`: sync through a private GitHub repository
