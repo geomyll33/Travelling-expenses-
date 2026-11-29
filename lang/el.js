@@ -381,6 +381,18 @@ export const EL = {
   "Reset": "Επαναφορά",
 
   // ---- sync ----
+  "Already syncing on another device?": "Συγχρονίζεις ήδη σε άλλη συσκευή;",
+  "On that device open Sync → “Connect another device”. Then here:": "Σε εκείνη τη συσκευή άνοιξε Συγχρονισμός → «Σύνδεση άλλης συσκευής». Μετά εδώ:",
+  "Scan QR code": "Σκανάρισμα QR",
+  "Paste link": "Επικόλληση συνδέσμου",
+  "First time: set up sync": "Πρώτη φορά: ρύθμιση συγχρονισμού",
+  "(only on your first device)": "(μόνο στην πρώτη συσκευή)",
+  "This browser can't open the camera. Use “Paste link” instead.": "Αυτός ο browser δεν μπορεί να ανοίξει την κάμερα. Χρησιμοποίησε «Επικόλληση συνδέσμου».",
+  "Point the camera at the QR code": "Στόχευσε την κάμερα στον κωδικό QR",
+  "On your other device: Sync → Connect another device.": "Στην άλλη συσκευή: Συγχρονισμός → Σύνδεση άλλης συσκευής.",
+  "Starting the camera…": "Ανοίγει η κάμερα…",
+  "Camera not available. Allow camera access, or use “Paste link”.": "Η κάμερα δεν είναι διαθέσιμη. Επίτρεψε την πρόσβαση στην κάμερα ή χρησιμοποίησε «Επικόλληση συνδέσμου».",
+  "Looking for the code…": "Αναζήτηση κωδικού…",
   "Updated with changes from your other device.": "Ενημερώθηκε με αλλαγές από την άλλη σου συσκευή.",
   "The sync key was rejected or has expired. Connect again.": "Το κλειδί συγχρονισμού απορρίφθηκε ή έληξε. Σύνδεσε ξανά.",
   "Sync off": "Χωρίς συγχρονισμό",

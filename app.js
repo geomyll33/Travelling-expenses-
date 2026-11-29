@@ -6,6 +6,7 @@ import { readLocally } from "./local-reader.js";
 import { editImage } from "./image-editor.js";
 import { GitHubStore, verifyConnection, runSync, SyncError } from "./sync.js";
 import qrcode from "./vendor/qrcode.js";
+import { scanQR } from "./qr-scanner.js";
 import { T, P, getLang, setLang, locale, withLang, applyStatic } from "./i18n.js";
 
 /* ------------------------------------------------------------------ */
@@ -1855,6 +1856,21 @@ function renderSyncDialog() {
   if (!syncCfg) {
     body.innerHTML = `
       <h3>${T("Sync between your devices")}</h3>
+      <div class="join-box">
+        <div class="join-title">📲 ${T("Already syncing on another device?")}</div>
+        <p class="small">${T("On that device open Sync → “Connect another device”. Then here:")}</p>
+        <div class="join-actions">
+          <button type="button" class="btn join-scan" id="btn-scan-qr">📷 ${T("Scan QR code")}</button>
+          <button type="button" class="btn" id="btn-paste-link">🔗 ${T("Paste link")}</button>
+        </div>
+        <div id="paste-box" hidden>
+          <textarea id="paste-link" rows="3" placeholder="https://…#connect=…"></textarea>
+          <button type="button" class="btn primary" id="btn-use-link">${T("Connect")}</button>
+        </div>
+        <p class="small err-text" id="join-err"></p>
+      </div>
+      <details class="first-setup">
+      <summary><strong>🆕 ${T("First time: set up sync")}</strong> <span class="muted small">${T("(only on your first device)")}</span></summary>
       <p class="muted small">${T("Your trips and receipts are kept in a private GitHub repository in your own account, so your phone, tablet and computer all show the same data. It's free, and only you can see it.")}</p>
       <ol class="setup-steps">
         <li><strong>${T("Create a private repository")}</strong> <code>travel-expenses-data</code>. ${T("Choose Private and tick “Add a README file”.")}<br/>
@@ -1873,9 +1889,20 @@ function renderSyncDialog() {
         <label class="span2">${T("Key (token)")}<input name="token" type="password" autocomplete="off" placeholder="github_pat_…" required /></label>
         <label class="span2">${T("Repository")}<input name="repo" value="travel-expenses-data" required /></label>
         <p class="span2 small err-text" id="sync-err"></p>
-        <div class="span2 row between"><button type="button" class="btn" data-close>${T("Close")}</button><button class="btn primary">${T("Connect")}</button></div>
+        <div class="span2 row between"><span></span><button class="btn primary">${T("Connect")}</button></div>
       </form>
-      <p class="muted small">${T("Do this once. Then, to add your other devices, use “Connect another device”: it shows a QR code to scan with your phone or tablet.")}</p>`;
+      <p class="muted small">${T("Do this once. Then, to add your other devices, use “Connect another device”: it shows a QR code to scan with your phone or tablet.")}</p>
+      </details>
+      <div class="row between" style="margin-top:.75rem"><span></span><button type="button" class="btn" data-close>${T("Close")}</button></div>`;
+    $("#btn-scan-qr").addEventListener("click", async () => {
+      const text = await scanQR();
+      if (text) await connectFromLink(text, { ask: false, errEl: $("#join-err") });
+    });
+    $("#btn-paste-link").addEventListener("click", () => {
+      $("#paste-box").hidden = false;
+      $("#paste-link").focus();
+    });
+    $("#btn-use-link").addEventListener("click", () => connectFromLink($("#paste-link").value, { ask: false, errEl: $("#join-err") }));
     $("#sync-connect").addEventListener("submit", async (e) => {
       e.preventDefault();
       const f = e.target;
@@ -1944,20 +1971,39 @@ function renderSyncDialog() {
 
 // Opening the app through a "connect" link or QR code
 async function handleConnectLink() {
-  const m = location.hash.match(/^#connect=([\w-]+)/);
-  if (!m) return;
+  if (!/^#connect=/.test(location.hash)) return;
+  const link = location.href;
   history.replaceState(null, "", location.pathname + location.search);
+  await connectFromLink(link, { ask: true });
+}
+
+// Connect using a link / QR content from another device ("…#connect=<code>").
+async function connectFromLink(text, { ask = false, errEl = null } = {}) {
+  const fail = (msg) => (errEl ? (errEl.textContent = msg) : alert(msg));
+  const m = String(text || "").trim().match(/#connect=([\w-]+)/);
+  let cfg;
   try {
-    const cfg = JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")));
+    if (!m) throw new Error("no code");
+    cfg = JSON.parse(atob(m[1].replace(/-/g, "+").replace(/_/g, "/")));
     if (!cfg.token || !cfg.repo || !cfg.owner) throw new Error("bad link");
-    if (syncCfg && syncCfg.token === cfg.token && syncCfg.repo === cfg.repo) return toast(T("This device is already connected."));
-    if (!confirm(T("Connect this device to your synced trips (github.com/{repo})?", { repo: `${cfg.owner}/${cfg.repo}` }))) return;
-    syncCfg = cfg;
-    lsSet("te-sync", syncCfg);
-    toast(T("Connected. Downloading your trips…"));
   } catch {
-    alert(T("This connect link is not valid. Create a new one on your other device."));
+    return fail(T("This connect link is not valid. Create a new one on your other device."));
   }
+  if (syncCfg && syncCfg.token === cfg.token && syncCfg.repo === cfg.repo) return toast(T("This device is already connected."));
+  if (ask && !confirm(T("Connect this device to your synced trips (github.com/{repo})?", { repo: `${cfg.owner}/${cfg.repo}` }))) return;
+  if (errEl) errEl.textContent = T("Checking…");
+  try {
+    syncCfg = await verifyConnection(cfg.token, `${cfg.owner}/${cfg.repo}`);
+  } catch (err) {
+    if (err?.status === 0 && err.message === "offline") {
+      syncCfg = cfg; // no internet now: save it, sync later
+    } else return fail(err.message);
+  }
+  lsSet("te-sync", syncCfg);
+  if (errEl) errEl.textContent = "";
+  toast(T("Connected. Downloading your trips…"));
+  if ($("#sync-dialog").open) renderSyncDialog();
+  await syncNow();
 }
 
 /* ------------------------------------------------------------------ */
